@@ -6,7 +6,7 @@
   "module": "MOD-001",
   "type": "Task",
   "priority": "P1",
-  "status": "In Progress",
+  "status": "Done",
   "branch": "task/TEC-060-tracciamento-tempi-risposta",
   "dependencies": [],
   "requirements": [
@@ -33,5 +33,8 @@
     "test:usage riproduce una ripresa dopo inattività con compattazione e una richiesta ritentata dal provider sintetico, e verifica i dati registrati per fase, compattazione e richiesta; l'aggiornamento delle versioni di Hermes richiede di ripeterlo per i nuovi punti interni usati.",
     "La dashboard Grafana mostra la scomposizione del tempo di risposta per fase e confronta i primi turni dopo inattività con gli altri, leggendo solo viste di studio_metrics aggiornate per il ruolo Grafana; test:grafana resta verde.",
     "Design usage-metrics (e compaction se toccato) descrive punti di misura, schema e limiti; una guida operativa indica come individuare e leggere i turni lenti in produzione per l'analisi successiva."
-  ]
+  ],
+  "outcome": "Registrata la diagnosi dei tempi di risposta di REQ-OPS-013: consegna WhatsApp, stato alla ripresa (inattività di conversazione e gateway, avvio, agente in memoria o ricostruito, cronologia), fasi disgiunte con resto esplicito (politica pura phaseBreakdown con test di unità della somma), compattazioni (motivo, durata, token stimati, esito) e richieste al modello (tipo, inizio, durata, primo token, token anche in cache, fornitore, ritentativi inclusa la riemissione non in streaming, stato HTTP) nelle tabelle private usage_compactions e usage_model_requests e in nuove colonne di usage_events, scritte solo dal broker, con UPDATE/DELETE/TRUNCATE rifiutati e senza accesso per agente e Grafana. Dashboard con scomposizione per fase, confronto tra primi turni dopo inattività (variabile idle: 4 h predefinita, 1 h, 30 min, confermata dall'utente) e altri, richieste, compattazioni e turni più lenti; guida docs/operations/TEC-060-turni-lenti.md. Verificati su PostgreSQL e gateway reali: test:db (anche evento precedente alla migrazione e dump), test:usage (ripresa con compattazione e richiesta ritentata dopo 503), test:grafana, test:hermes, test:compaction e hot-backup; gate rapido verde.",
+  "changelog": "Added: diagnosi dei tempi di risposta per fase, compattazione e richiesta al modello, con pannelli e guida per i turni lenti",
+  "closed_at": "2026-12-04"
 }

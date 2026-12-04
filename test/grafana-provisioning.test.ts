@@ -5,10 +5,12 @@ import { grafana } from '../src/grafana-provisioning.js';
 
 type Target = { refId: string; rawSql: string; format: string; datasource: { uid: string } };
 type Panel = { id: number; title: string; type: string; datasource: { uid: string }; targets: Target[] };
-type Dashboard = { uid: string; editable: boolean; panels: Panel[]; templating: { list: { name: string; query: string; multi: boolean; includeAll: boolean; allValue: string }[] } };
+type Variable = { name: string; type: string; query: string; multi: boolean; includeAll: boolean; allValue: string; current: { value: string }; options: { text: string; value: string }[] };
+type Dashboard = { uid: string; editable: boolean; panels: Panel[]; templating: { list: Variable[] } };
 
 const dashboard = JSON.parse(grafana.dashboard) as Dashboard;
-const sql = [...dashboard.panels.flatMap((panel) => panel.targets.map((target) => target.rawSql)), ...dashboard.templating.list.map((item) => item.query)];
+const sql = [...dashboard.panels.flatMap((panel) => panel.targets.map((target) => target.rawSql)),
+  ...dashboard.templating.list.filter((item) => item.type === 'query').map((item) => item.query)];
 
 test('the dashboard has the REQ-OPS-012 panels, filtered by period and user', () => {
   assert.equal(dashboard.uid, 'pilates-usage');
@@ -17,10 +19,17 @@ test('the dashboard has the REQ-OPS-012 panels, filtered by period and user', ()
     'Messaggi per utilizzatore e giorno', 'Messaggi per utilizzatore e tipo di turno', 'Tempi di risposta per giorno',
     'Tempi di risposta nel periodo', 'Token per giorno', 'Contesto inviato e soglia di compattazione', 'Compattazioni per giorno',
     'Costi per giorno', 'Costi per utilizzatore', 'Costi per modello', 'Invii rifiutati',
+    // REQ-OPS-013: response-time diagnosis.
+    'Scomposizione del tempo di risposta per fase', 'Primi turni dopo inattività e altri turni', 'Richieste al modello: durata, cache e ritentativi',
+    'Compattazioni per motivo ed esito', 'Turni più lenti', 'Richieste e compattazioni dei turni più lenti',
   ]);
   assert.equal(new Set(dashboard.panels.map((panel) => panel.id)).size, dashboard.panels.length);
-  const [teacher] = dashboard.templating.list;
-  assert.deepEqual([dashboard.templating.list.length, teacher.name, teacher.multi, teacher.includeAll, teacher.allValue], [1, 'teacher', true, true, '-1']);
+  const [teacher, idle] = dashboard.templating.list;
+  assert.deepEqual([dashboard.templating.list.length, teacher.name, teacher.type, teacher.multi, teacher.includeAll, teacher.allValue], [2, 'teacher', 'query', true, true, '-1']);
+  // Threshold of the first turns after inactivity, confirmed by the user: 4 h by default, also 30 min and 1 h.
+  assert.deepEqual([idle.name, idle.type, idle.multi, idle.includeAll, idle.current.value], ['idle', 'custom', false, false, '14400000']);
+  assert.deepEqual(idle.options.map((option) => [option.text, option.value]), [['30 min', '1800000'], ['1 h', '3600000'], ['4 h', '14400000']]);
+  assert.equal(idle.query, '30 min : 1800000,1 h : 3600000,4 h : 14400000');
   for (const panel of dashboard.panels) {
     assert.equal(panel.datasource.uid, 'pilates-metrics', panel.title);
     assert.equal(panel.targets.length, 1, panel.title);
@@ -39,13 +48,24 @@ test('the dashboard has the REQ-OPS-012 panels, filtered by period and user', ()
   assert.match(all, /sum\(compactions\)/);
   assert.match(all, /send_outcome IN \('refused', 'network'\)/);
   assert.match(all, /coalesce\(model, 'Non riportato'\)/);
+  // Every phase of REQ-OPS-013 and the explicit remainder, compared by the idle threshold.
+  const phases = dashboard.panels.find((panel) => panel.title === 'Scomposizione del tempo di risposta per fase')?.targets[0].rawSql ?? '';
+  for (const column of ['admission_ms', 'queue_ms', 'preparation_ms', 'compaction_ms', 'request_ms', 'tool_ms', 'send_ms', 'unattributed_ms']) {
+    assert.match(phases, new RegExp(`avg\\(coalesce\\(${column}, 0\\)\\)`), column);
+  }
+  for (const title of ['Scomposizione del tempo di risposta per fase', 'Primi turni dopo inattività e altri turni', 'Richieste al modello: durata, cache e ritentativi']) {
+    assert.match(dashboard.panels.find((panel) => panel.title === title)?.targets[0].rawSql ?? '', /idle(_ms)? >= \$idle THEN 'Primo turno dopo inattività'/, title);
+  }
+  assert.match(all, /cached_tokens/);
+  assert.match(all, /sum\(retries\)/);
+  assert.match(all, /FROM studio_metrics\.usage_compactions/);
 });
 
 test('dashboard queries read only the studio_metrics views and never phones', () => {
   for (const query of sql) {
     const relations = [...query.matchAll(/\b(?:FROM|JOIN)\s+([a-z_."]+)/gi)].map((match) => match[1]);
     assert.ok(relations.length > 0, query);
-    for (const relation of relations) assert.match(relation, /^studio_metrics\.(usage_events|teachers)$/, query);
+    for (const relation of relations) assert.match(relation, /^studio_metrics\.(usage_events|usage_compactions|usage_model_requests|teachers)$/, query);
     assert.doesNotMatch(query, /phone|studio_private|\bapp\./i);
     // Read-only: no statement other than a single SELECT.
     assert.match(query.trimStart(), /^SELECT\b/);

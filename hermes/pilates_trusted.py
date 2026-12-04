@@ -252,10 +252,15 @@ def observe_adapter_sends(cls):
     async def post_messages(self, payload, *args, **kwargs):
         outcome = []
         token = adapter_send.set(outcome)
+        started = time.monotonic()
         try:
             result = await original_post(self, payload, *args, **kwargs)
         finally:
             adapter_send.reset(token)
+            record = usage_current.get()
+            if record is not None:
+                # Each POST to Meta is one attempt; backoff waits are not send time.
+                record.note_attempt(time.monotonic() - started)
         failed = isinstance(result, tuple) and len(result) == 2 and result[1] is not None
         if failed:
             # No recorded response: the request itself failed.
@@ -309,10 +314,20 @@ USAGE_LIFETIME = 840  # below the broker's receipt lifetime (900 s)
 MAX_USAGE_RECORDS = 4096
 REASONING_EFFORTS = ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra')
 usage_current = contextvars.ContextVar('pilates_usage_record', default=None)
+# True inside an auxiliary model call (summary, title): its HTTP attempts are not the main request's.
+aux_lane = contextvars.ContextVar('pilates_aux_lane', default=False)
 # message ID -> UsageRecord, created only for messages admitted by the broker.
 usage_ledger = OrderedDict()
 usage_lock = threading.Lock()
 usage_tasks = set()
+# Response-time diagnosis (REQ-OPS-013): gateway clock and turns in progress.
+gateway_started = time.monotonic()
+gateway_turns = {'running': 0, 'last_end': None}
+gateway_turns_lock = threading.Lock()
+PROVIDER_NAME = re.compile(r'(?!.*[0-9]{6})[A-Za-z0-9][A-Za-z0-9 ._()/+-]{0,63}')
+# Hermes' compaction triggers (agent/compaction_events.py) mapped to the reason.
+THRESHOLD_TRIGGERS = ('turn_start_threshold', 'pre_api', 'post_tool', 'engine_preflight', 'gateway_hygiene')
+COMPACTION_OUTCOMES = {'committed': 'committed', 'skipped': 'nothing', 'aborted': 'nothing', 'blocked': 'blocked'}
 
 
 def emit_usage_failure():
@@ -353,6 +368,53 @@ def _model(value):
     return value if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/@+~-]{0,199}', value) else None
 
 
+def _ms(seconds):
+    return max(0, round(seconds * 1000)) if isinstance(seconds, (int, float)) and math.isfinite(seconds) else None
+
+
+def _provider(value):
+    return value if isinstance(value, str) and PROVIDER_NAME.fullmatch(value) else None
+
+
+def _status(value):
+    value = _plain_int(value)
+    return value if value is not None and 100 <= value <= 599 else None
+
+
+def begin_gateway_turn():
+    """Gateway inactivity in ms when a turn starts: 0 while another turn runs, None before the first."""
+    now = time.monotonic()
+    with gateway_turns_lock:
+        running, last = gateway_turns['running'], gateway_turns['last_end']
+        gateway_turns['running'] = running + 1
+    return 0 if running > 0 else (None if last is None else _ms(now - last))
+
+
+def end_gateway_turn():
+    with gateway_turns_lock:
+        gateway_turns['running'] -= 1
+        gateway_turns['last_end'] = time.monotonic()
+
+
+def agent_record(agent):
+    # The record of the message whose turn the agent is running; worker
+    # threads without the context variable still reach it through the agent.
+    record = getattr(agent, '_pilates_usage_record', None)
+    return record if isinstance(record, UsageRecord) else usage_current.get()
+
+
+def compaction_run(payload, ended):
+    """One compaction attempt from Hermes' content-free v1 record: numbers and fixed kinds only."""
+    trigger = payload.get('trigger')
+    duration = _count(payload.get('duration_ms')) or 0
+    return {
+        'reason': 'resume' if trigger == 'idle' else 'threshold' if trigger in THRESHOLD_TRIGGERS else 'other',
+        'start_ms': None, 'ended': ended, 'duration_ms': duration,
+        'tokens_before': _count(payload.get('tokens_before')), 'tokens_after': _count(payload.get('tokens_after')),
+        'outcome': COMPACTION_OUTCOMES.get(payload.get('outcome'), 'failed'),
+    }
+
+
 def wire_reasoning(kwargs):
     """The reasoning level actually sent in a request body, None if Hermes sends none."""
     if not isinstance(kwargs, dict):
@@ -370,8 +432,9 @@ def wire_reasoning(kwargs):
     return value if isinstance(value, str) and value in REASONING_EFFORTS else None
 
 
-def usage_request(purpose, duration, response, tool_calls=None, reasoning=None):
+def usage_request(purpose, duration, response, tool_calls=None, reasoning=None, ended=None, ttft=None, retries=None, error_status=None):
     usage = _field(response, 'usage')
+    details = _field(usage, 'prompt_tokens_details')
     return {
         'purpose': purpose,
         'duration_ms': max(0, round(duration * 1000)) if isinstance(duration, (int, float)) and math.isfinite(duration) else 0,
@@ -381,6 +444,13 @@ def usage_request(purpose, duration, response, tool_calls=None, reasoning=None):
         'model': _model(_field(response, 'model')),
         'tool_calls': tool_calls,
         'reasoning': reasoning,
+        # Converted to an offset from the reception by the record.
+        'start_ms': None, 'ended': ended,
+        'ttft_ms': _ms(ttft),
+        'cached_tokens': _count(_field(details, 'cached_tokens')),
+        'provider': _provider(_field(response, 'provider')),
+        'retries': retries,
+        'error_status': error_status,
     }
 
 
@@ -412,6 +482,26 @@ class UsageRecord:
         # Model turns currently running under this message; the event waits for them.
         self.turns = 0
         self.submitted = False
+        # Response-time diagnosis (REQ-OPS-013).
+        self.sent_at = None
+        self.admitted_mono = None
+        self.started_mono = None
+        self.resume = None
+        self.agent_reused = None
+        self.tools = 0.0
+        self.send_time = 0.0
+        self.send_attempts = 0
+        self.compaction_runs = []
+        # api_request_id -> (failed attempts, last provider HTTP status).
+        self.request_errors = {}
+        # HTTP attempts of the main lane since the last answered main request.
+        self.http_attempts = 0
+
+    def offset(self, ended, duration_ms):
+        # Start of an interval measured on the gateway clock, from the reception.
+        if not isinstance(ended, (int, float)):
+            return None
+        return max(0, round((ended - self.received_mono) * 1000) - duration_ms)
 
     def transition(self, allowed, state):
         with self.lock:
@@ -421,8 +511,39 @@ class UsageRecord:
             return True
 
     def add_request(self, item):
+        item = dict(item)
+        item['start_ms'] = self.offset(item.pop('ended', None), item['duration_ms'])
         with self.lock:
             self.requests.append(item)
+
+    def add_compaction(self, item):
+        item = dict(item)
+        item['start_ms'] = self.offset(item.pop('ended', None), item['duration_ms'])
+        with self.lock:
+            self.compaction_runs.append(item)
+
+    def note_attempt(self, seconds):
+        with self.lock:
+            self.send_time += seconds
+            self.send_attempts += 1
+
+    def note_request_error(self, request_id, status):
+        with self.lock:
+            failed, last = self.request_errors.get(request_id, (0, None))
+            self.request_errors[request_id] = (failed + 1, _status(status) or last)
+
+    def note_http_attempt(self):
+        with self.lock:
+            self.http_attempts += 1
+
+    def take_request_errors(self, request_id):
+        # Failed attempts: those Hermes retried (error hook) or, when more, every
+        # HTTP attempt before the answer, such as its immediate non-streaming probe
+        # after a streaming 5xx, which does not reach the error hook.
+        with self.lock:
+            failed, status = self.request_errors.pop(request_id, (0, None))
+            attempts, self.http_attempts = self.http_attempts, 0
+        return max(failed, attempts - 1), status
 
     def note_send(self, outcome, status=None, code=None):
         # Last attempt wins: the adapter retries transient failures and stops
@@ -444,14 +565,26 @@ class UsageRecord:
                 'context_window': self.window if agent else None,
                 'compaction_threshold': self.threshold if agent else None,
                 'send': {'outcome': outcome, 'http_status': status, 'error_code': code},
+                'whatsapp_sent_at': self.sent_at,
+                'resume': None if not agent or self.resume is None else {**self.resume, 'agent_reused': self.agent_reused},
+                'phases': {
+                    'admitted_ms': self.offset(self.admitted_mono, 0),
+                    'started_ms': self.offset(self.started_mono, 0),
+                    'tools_ms': _ms(self.tools) if agent else 0,
+                    'send_ms': _ms(self.send_time) if self.send_attempts else None,
+                    'send_attempts': self.send_attempts,
+                },
+                'compaction_runs': list(self.compaction_runs) if agent else [],
             }
 
 
-def usage_admit(entries, received_wall, received_mono):
+def usage_admit(entries, received_wall, received_mono, admitted_mono=None):
     with usage_lock:
         for item in entries:
             if item['message_id'] not in usage_ledger:
-                usage_ledger[item['message_id']] = UsageRecord(item['message_id'], item['sender'], received_wall, received_mono)
+                record = UsageRecord(item['message_id'], item['sender'], received_wall, received_mono)
+                record.admitted_mono = admitted_mono
+                usage_ledger[item['message_id']] = record
         stale = [record for record in usage_ledger.values()
                  if time.monotonic() - record.created >= USAGE_LIFETIME]
         for record in stale:
@@ -527,10 +660,10 @@ async def _finish_usage(record):
         for other in absorbed:
             with record.lock:
                 flags = (record.agent_turn, record.rejected_command, record.refused)
-                send = (record.send, record.replied_mono)
+                send = (record.send, record.replied_mono, record.send_time, record.send_attempts)
             with other.lock:
                 other.agent_turn, other.rejected_command, other.refused = flags
-                other.send, other.replied_mono = send
+                other.send, other.replied_mono, other.send_time, other.send_attempts = send
                 other.submitted = True
             await submit_usage({'message_id': other.message_id, 'sender': other.sender, 'measurement': other.measurement()})
     except Exception:
@@ -587,6 +720,12 @@ def observe_usage(cls):
         if isinstance(raw_message, dict):
             record = usage_record(raw_message.get('id'), raw_message.get('from'))
         opened = record is not None and record.transition(('new',), 'ingesting')
+        if opened:
+            # Whole seconds declared by WhatsApp; anything else stays empty.
+            stamp = raw_message.get('timestamp')
+            if isinstance(stamp, str) and re.fullmatch(r'[0-9]{10}', stamp) and abs(record.received_at - int(stamp) * 1000) <= 10 ** 12:
+                with record.lock:
+                    record.sent_at = int(stamp) * 1000
         token = usage_current.set(record if opened else None)
         try:
             return await original_ingest(self, raw_message, *args, **kwargs)
@@ -629,6 +768,10 @@ def observe_usage_processing(base):
             usage_sessions[record.sender] = session_key
 
         async def run():
+            if record is not None:
+                with record.lock:
+                    if record.started_mono is None:
+                        record.started_mono = time.monotonic()
             # Always reset: a drain task inherits the previous message's context.
             token = usage_current.set(record)
             try:
@@ -644,6 +787,8 @@ def observe_usage_processing(base):
                     # A parked event keeps its record for the replay, which claims
                     # it again; one never replayed closes as stale (usage_admit).
                     if parked:
+                        with record.lock:
+                            record.started_mono = None
                         record.transition(('claimed',), 'new')
                     elif record.transition(('claimed',), 'done'):
                         schedule_usage(record)
@@ -794,13 +939,22 @@ def install(events=None):
         record = usage_current.get()
         if record is not None:
             try:
+                ended = time.monotonic()
                 with record.lock:
                     reasoning = record.reasoning.pop(threading.get_ident(), None)
                 compressor = getattr(agent, 'context_compressor', None)
                 window = _count(getattr(compressor, 'context_length', None))
                 threshold = _count(getattr(compressor, 'threshold_tokens', None))
+                # Both epoch seconds of this logical request (first attempt to
+                # the answer); the first chunk is that of the last attempt.
+                first_chunk = getattr(agent, '_last_api_first_chunk_at', None)
+                started_at = kwargs.get('api_start_time')
+                ttft = (first_chunk - started_at if isinstance(first_chunk, (int, float)) and isinstance(started_at, (int, float))
+                        and first_chunk >= started_at else None)
+                retries, error_status = record.take_request_errors(kwargs.get('api_request_id'))
                 record.add_request(usage_request('main', kwargs.get('api_duration'), response,
-                                                 len(getattr(assistant_message, 'tool_calls', None) or []), reasoning))
+                                                 len(getattr(assistant_message, 'tool_calls', None) or []), reasoning,
+                                                 ended=ended, ttft=ttft, retries=retries, error_status=error_status))
                 with record.lock:
                     record.window = window or None
                     record.threshold = threshold or None
@@ -825,14 +979,17 @@ def install(events=None):
             record.inflight += 1
         started = time.monotonic()
         response = None
+        lane = aux_lane.set(True)
         try:
             response = original_aux(call, *args, **kwargs)
             return response
         finally:
+            aux_lane.reset(lane)
             try:
                 streamed = kwargs.get('streaming', False)
-                record.add_request(usage_request(aux_purpose(kwargs.get('aux_task')), time.monotonic() - started,
-                                                 None if streamed else response))
+                ended = time.monotonic()
+                record.add_request(usage_request(aux_purpose(kwargs.get('aux_task')), ended - started,
+                                                 None if streamed else response, ended=ended))
             except Exception:
                 pass
             with record.lock:
@@ -846,12 +1003,15 @@ def install(events=None):
             record.inflight += 1
         started = time.monotonic()
         response = None
+        lane = aux_lane.set(True)
         try:
             response = await original_aux_async(call, *args, **kwargs)
             return response
         finally:
+            aux_lane.reset(lane)
             try:
-                record.add_request(usage_request(aux_purpose(kwargs.get('aux_task')), time.monotonic() - started, response))
+                ended = time.monotonic()
+                record.add_request(usage_request(aux_purpose(kwargs.get('aux_task')), ended - started, response, ended=ended))
             except Exception:
                 pass
             with record.lock:
@@ -859,6 +1019,90 @@ def install(events=None):
 
     auxiliary_hooks.run_with_aux_hooks = run_with_aux_hooks
     auxiliary_hooks.arun_with_aux_hooks = arun_with_aux_hooks
+
+    # Response-time diagnosis (REQ-OPS-013), observers only. Failed attempts of
+    # a main request (provider errors retried by Hermes) and their HTTP status,
+    # never the error message.
+    from agent.api_request_hooks import ApiRequestHooksMixin
+    original_error_hook = ApiRequestHooksMixin._invoke_api_request_error_hook
+
+    def api_request_error(agent, *args, **kwargs):
+        try:
+            record = agent_record(agent)
+            if record is not None:
+                record.note_request_error(kwargs.get('api_request_id'), kwargs.get('status_code'))
+        except Exception:
+            pass
+        return original_error_hook(agent, *args, **kwargs)
+
+    ApiRequestHooksMixin._invoke_api_request_error_hook = api_request_error
+
+    # Every HTTP attempt of a chat completion built by the OpenAI client
+    # (Hermes sets max_retries=0, so one build is one attempt).
+    import openai._base_client as openai_base
+    original_build_request = openai_base.BaseClient._build_request
+
+    def build_request(client, options, *args, **kwargs):
+        try:
+            record = usage_current.get()
+            if record is not None and not aux_lane.get() and str(getattr(options, 'url', '')).endswith('/chat/completions'):
+                record.note_http_attempt()
+        except Exception:
+            pass
+        return original_build_request(client, options, *args, **kwargs)
+
+    openai_base.BaseClient._build_request = build_request
+
+    # Every compaction attempt (committed, skipped, failed, blocked), from
+    # Hermes' content-free attempt record: trigger, duration, rough tokens.
+    import agent.compaction_events as compaction_events
+    import agent.conversation_compression_telemetry as compression_telemetry
+    original_publish_attempt = compression_telemetry.publish_attempt
+
+    def publish_attempt(agent, payload):
+        try:
+            record = agent_record(agent)
+            if record is not None:
+                record.add_compaction(compaction_run(compaction_events.attempt_payload(payload), time.monotonic()))
+        except Exception:
+            pass
+        return original_publish_attempt(agent, payload)
+
+    compression_telemetry.publish_attempt = publish_attempt
+
+    # Wall time of the tool rounds of the turn.
+    import run_agent
+    original_execute_tools = run_agent.AIAgent._execute_tool_calls
+
+    def execute_tool_calls(agent, *args, **kwargs):
+        record = agent_record(agent)
+        started = time.monotonic()
+        try:
+            return original_execute_tools(agent, *args, **kwargs)
+        finally:
+            if record is not None:
+                with record.lock:
+                    record.tools += time.monotonic() - started
+
+    run_agent.AIAgent._execute_tool_calls = execute_tool_calls
+
+    # Whether the session's agent was already in memory or built for this turn.
+    original_resolve_agent = TurnRunner._resolve_turn_agent
+
+    def resolve_turn_agent(self, *args, **kwargs):
+        result = original_resolve_agent(self, *args, **kwargs)
+        try:
+            ctx = self._ctx
+            record = usage_record(ctx.inbound_message_id, getattr(ctx.source, 'user_id', None))
+            if record is not None:
+                with record.lock:
+                    if record.agent_reused is None:
+                        record.agent_reused = bool(result[1])
+        except Exception:
+            pass
+        return result
+
+    TurnRunner._resolve_turn_agent = resolve_turn_agent
 
     # Hermes sends compaction prompts through a separate auxiliary-model path,
     # before build_api_messages. Redact that wire copy too; the original
@@ -965,8 +1209,9 @@ def install(events=None):
                         if response.status != 200:
                             return web.Response(status=response.status)
                         decision = await response.json()
+                admitted_mono = time.monotonic()
                 admit(decision['admitted'])
-                usage_admit(decision['admitted'], received_wall, received_mono)
+                usage_admit(decision['admitted'], received_wall, received_mono, admitted_mono)
                 if decision['admitted']:
                     # Immutable snapshot: worker threads can never observe a
                     # cleared/partially updated set during request assembly.
@@ -980,12 +1225,18 @@ def install(events=None):
                         # A refusal stops the remaining chunks and is logged as a
                         # fixed event without recipient or text.
                         outcome = ('sent', None, None)
+                        send_time, attempts = 0.0, 0
                         try:
                             for start in range(0, len(reply['text']), 3500):
-                                sent = await client.post('https://graph.facebook.com/v21.0/' + os.environ['WHATSAPP_CLOUD_PHONE_NUMBER_ID'] + '/messages',
-                                    headers={'Authorization': 'Bearer ' + os.environ['WHATSAPP_CLOUD_ACCESS_TOKEN']},
-                                    json={'messaging_product': 'whatsapp', 'to': reply['to'], 'type': 'text',
-                                          'text': {'body': reply['text'][start:start+3500]}})
+                                attempts += 1
+                                posted = time.monotonic()
+                                try:
+                                    sent = await client.post('https://graph.facebook.com/v21.0/' + os.environ['WHATSAPP_CLOUD_PHONE_NUMBER_ID'] + '/messages',
+                                        headers={'Authorization': 'Bearer ' + os.environ['WHATSAPP_CLOUD_ACCESS_TOKEN']},
+                                        json={'messaging_product': 'whatsapp', 'to': reply['to'], 'type': 'text',
+                                              'text': {'body': reply['text'][start:start+3500]}})
+                                finally:
+                                    send_time += time.monotonic() - posted
                                 if not 200 <= sent.status_code < 300:
                                     emit_send_failure('fixed', sent.status_code, response_body(sent))
                                     outcome = usage_send_failure(sent.status_code, response_body(sent))
@@ -1000,7 +1251,10 @@ def install(events=None):
                                 'received_at': int(received_wall * 1000),
                                 'elapsed_ms': max(0, round((time.monotonic() - received_mono) * 1000)),
                                 'requests': [], 'compactions': 0, 'context_window': None, 'compaction_threshold': None,
-                                'send': {'outcome': outcome[0], 'http_status': outcome[1], 'error_code': outcome[2]}}}))
+                                'send': {'outcome': outcome[0], 'http_status': outcome[1], 'error_code': outcome[2]},
+                                'whatsapp_sent_at': None, 'resume': None, 'compaction_runs': [],
+                                'phases': {'admitted_ms': _ms(admitted_mono - received_mono), 'started_ms': None, 'tools_ms': 0,
+                                           'send_ms': _ms(send_time) if attempts else None, 'send_attempts': attempts}}}))
                 payload = decision['payload']
                 if not any((change.get('value') or {}).get('messages') for entry in payload.get('entry', []) for change in entry.get('changes', [])):
                     return web.Response(status=200)
@@ -1119,6 +1373,16 @@ def install(events=None):
                     record.turns += 1
                     record.agent_turn = True
         usage_token = usage_current.set(record) if record is not None else None
+        gateway_idle = begin_gateway_turn()
+        if record is not None:
+            with record.lock:
+                if record.resume is None:
+                    record.resume = {
+                        'conversation_idle_ms': None, 'gateway_idle_ms': gateway_idle,
+                        'gateway_uptime_ms': _ms(time.monotonic() - gateway_started),
+                        'history_messages': len(agent_history) if isinstance(agent_history, list) else None,
+                    }
+            agent._pilates_usage_record = record
         try:
             if identity is not None and (not ctx.session_id or not bind_session(identity[0], identity[1], ctx.session_id)):
                 mark_usage('refused')
@@ -1126,8 +1390,11 @@ def install(events=None):
             return run_turn(self, agent, agent_history, observed_group_context, persist_user_message_override,
                             persist_user_timestamp_override, ctx, identity)
         finally:
+            end_gateway_turn()
             if usage_token is not None:
                 usage_current.reset(usage_token)
+                if getattr(agent, '_pilates_usage_record', None) is record:
+                    agent._pilates_usage_record = None
                 with record.lock:
                     record.turns -= 1
 
@@ -1136,6 +1403,11 @@ def install(events=None):
         from gateway.run import _last_transcript_timestamp
         last = transcript_epoch(_last_transcript_timestamp(getattr(ctx, 'history', None)))
         agent._pilates_idle_resume = last is not None and time.time() - last >= idle_seconds()
+        record = usage_current.get()
+        if record is not None and last is not None:
+            with record.lock:
+                if record.resume is not None and record.resume['conversation_idle_ms'] is None:
+                    record.resume['conversation_idle_ms'] = _ms(max(0.0, time.time() - last))
         token = current_turn.set(identity)
         try:
             return original_run(self, agent, agent_history, observed_group_context,
