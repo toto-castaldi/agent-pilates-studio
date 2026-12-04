@@ -1,0 +1,36 @@
+{
+  "id": "TEC-060",
+  "title": "Tracciamento dei tempi di risposta per diagnosticare la prima risposta lenta dopo inattività",
+  "version": "v0.6.0",
+  "epic": "EPIC-007",
+  "module": "MOD-001",
+  "type": "Task",
+  "priority": "P1",
+  "status": "Todo",
+  "dependencies": [],
+  "requirements": [
+    "REQ-OPS-013",
+    "REQ-OPS-011",
+    "REQ-OPS-012",
+    "REQ-AGENT-004",
+    "REQ-NFR-002",
+    "REQ-NFR-005"
+  ],
+  "design_references": [
+    "design/usage-metrics",
+    "design/compaction",
+    "design/security"
+  ],
+  "description": "L'utente osserva che a volte la prima risposta di Ambrogio arriva circa due minuti dopo il messaggio, apparentemente la prima volta dopo molta inattività. Le metriche d'uso attuali danno solo tempo complessivo e tempo nel modello (che somma richiesta principale e riassunti) e non bastano a capire perché. L'item registra la scomposizione di REQ-OPS-013 per discriminare le ipotesi: compattazione per ripresa dopo inattività (riassunto con il modello principale e il livello di thinking effettivo, eseguito prima della risposta), richieste al modello lente o ritentate dal provider, cache dei prompt del provider assente dopo l'inattività, ricostruzione di sessione e agente Hermes, ritardo di consegna di Meta, attese in coda, invio a WhatsApp con ritentativi. Analisi della causa sui dati raccolti e correzione sono item successivi, da aggiungere quando i dati ci sono.",
+  "acceptance_criteria": [
+    "Per ogni turno dell'agente sono registrati istante di invio dichiarato da WhatsApp e ritardo di consegna, inattività della conversazione e del gateway, tempo dall'avvio del gateway, sessione e agente già pronti o caricati/ricostruiti e numero di messaggi in cronologia (REQ-OPS-013); i dati non restituiti restano vuoti.",
+    "Il tempo complessivo è scomposto nelle fasi di REQ-OPS-013 (ammissione del broker, attesa prima del turno, preparazione, compattazioni, richieste al modello, tool, invio a WhatsApp con tentativi) con la parte non attribuita registrata esplicitamente; un test di unità della politica di calcolo verifica che fasi e residuo sommino al tempo complessivo.",
+    "Ogni compattazione del turno è registrata con motivo (ripresa o soglia), durata, token stimati prima e dopo ed esito (eseguita, nulla da riassumere, fallita).",
+    "Ogni richiesta al modello del turno, principale o ausiliaria, è registrata con tipo, inizio, durata, tempo al primo token, token in ingresso, in uscita e in cache, fornitore se restituito, ritentativi e codice d'errore del provider, senza testi né messaggi d'errore liberi.",
+    "I nuovi dati sono in tabelle o colonne dello schema privato senza numeri, testi, nomi o credenziali, con UPDATE, DELETE e TRUNCATE rifiutati dal database, inaccessibili all'agente e scritti solo dal broker; privilegi, divieti e inclusione nel dump verificati su PostgreSQL reale (test:db e test:usage).",
+    "La raccolta osserva soltanto: risposte, cronologia, compattazioni e dati dello studio restano invariati; se la registrazione fallisce il turno prosegue e il log riporta solo l'evento fisso, senza dati personali.",
+    "test:usage riproduce una ripresa dopo inattività con compattazione e una richiesta ritentata dal provider sintetico, e verifica i dati registrati per fase, compattazione e richiesta; l'aggiornamento delle versioni di Hermes richiede di ripeterlo per i nuovi punti interni usati.",
+    "La dashboard Grafana mostra la scomposizione del tempo di risposta per fase e confronta i primi turni dopo inattività con gli altri, leggendo solo viste di studio_metrics aggiornate per il ruolo Grafana; test:grafana resta verde.",
+    "Design usage-metrics (e compaction se toccato) descrive punti di misura, schema e limiti; una guida operativa indica come individuare e leggere i turni lenti in produzione per l'analisi successiva."
+  ]
+}

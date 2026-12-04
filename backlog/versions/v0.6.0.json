@@ -1,0 +1,5 @@
+{
+  "id": "v0.6.0",
+  "goal": "Diagnosi dei tempi di risposta dell'agente, a partire dal ritardo della prima risposta dopo un periodo di inattività.",
+  "state": "Planned"
+}
