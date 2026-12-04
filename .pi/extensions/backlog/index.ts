@@ -10,6 +10,7 @@
  *   p/P         next / previous Priority filter (all, P0, P1, P2)
  *   s/S         next / previous Status filter   (all, Todo, In Progress, Blocked, Done, Dropped)
  *   PgUp/PgDn   scroll the current item
+ *   Enter or o  queue the item for orchestrate in the prompt (again: unqueue it)
  *   Esc or q    close
  *
  * Navigation visits only the items that match all three filters. The filters
@@ -27,6 +28,12 @@
  * when the repository has a remote, for the states after `git fetch --prune`,
  * updating as each answer arrives. Only git refs are updated; files of the
  * working tree are never written.
+ *
+ * Orchestrate queue: Enter (or o) on a Todo item puts `/skill:orchestrate <ID>`
+ * in the empty editor, or adds the ID to the orchestrate command already there;
+ * on a queued item it removes it. The editor is only filled, never submitted:
+ * the person sends it after closing the overlay. The IDs queued are read back
+ * from the editor.
  *
  * Project-agnostic: it relies only on the JSON output of the backlog CLI.
  * It never writes any file.
@@ -187,6 +194,11 @@ function toBacklogItem(record: BacklogRecord, lookup: Lookup, done: ReadonlySet<
 	if (strings(record.remarks).length > 0) body.push("- **Remarks:**", ...strings(record.remarks).map((r) => `  - ${r}`));
 	if (record.blocked_by) body.push(`- **Blocked by:** ${String(record.blocked_by)}`);
 	if (record.outcome) body.push(`- **Outcome:** ${String(record.outcome)} (${String(record.closed_at)})`);
+	if (strings(record.manual_checks).length > 0) {
+		const state = record.manual_check_result ? "verified" : "pending, verify before the merge";
+		body.push(`- **Manual checks (${state}):**`, ...strings(record.manual_checks).map((c) => `  - ${c}`));
+	}
+	if (record.manual_check_result) body.push(`- **Manual check result:** ${String(record.manual_check_result)}`);
 	if (record.changelog) body.push(`- **Changelog:** ${String(record.changelog)}`);
 
 	const versionId = record.version ? String(record.version) : undefined;
@@ -364,6 +376,39 @@ function renderBodyLine(theme: Theme, line: string, width: number, done: Readonl
 }
 
 // ---------------------------------------------------------------------------
+// Orchestrate queue in the editor (same rules as the Claude Code pane)
+// ---------------------------------------------------------------------------
+
+const ORCHESTRATE = "/skill:orchestrate";
+
+/** The IDs after the orchestrate command at the start of the draft, else none. */
+function queuedIds(draft: string): string[] {
+	const words = draft.trim().split(/\s+/);
+	return words[0] === ORCHESTRATE ? words.slice(1) : [];
+}
+
+/**
+ * The draft with the item added to the orchestrate command, or removed when it
+ * is already there (an empty draft when none is left); a refusal when the draft
+ * holds something else.
+ */
+function toggleQueued(draft: string, id: string): { text: string } | { refusal: string } {
+	const words = draft.trim().split(/\s+/).filter(Boolean);
+	if (words.length > 0 && words[0] !== ORCHESTRATE) {
+		return { refusal: `The editor holds other text: clear it, or start it with ${ORCHESTRATE}` };
+	}
+	const ids = words.slice(1);
+	const next = ids.includes(id) ? ids.filter((other) => other !== id) : [...ids, id];
+	return { text: next.length > 0 ? [ORCHESTRATE, ...next].join(" ") : "" };
+}
+
+/** The editor of the pi session, read and replaced by the overlay. */
+interface Editor {
+	get(): string;
+	set(text: string): void;
+}
+
+// ---------------------------------------------------------------------------
 // Overlay component
 // ---------------------------------------------------------------------------
 
@@ -377,6 +422,8 @@ class BacklogOverlay {
 	private fetchState: FetchState = "none";
 	private cachedWidth?: number;
 	private cachedLines?: string[];
+	/** Why the last Enter did not queue the item; empty when it did. */
+	private notice = "";
 
 	constructor(
 		private load: LoadResult,
@@ -386,6 +433,7 @@ class BacklogOverlay {
 		private readonly rows: () => number,
 		private readonly requestRender: () => void,
 		private readonly done: () => void,
+		private readonly editor: Editor,
 	) {
 		this.applyFilters();
 	}
@@ -439,12 +487,39 @@ class BacklogOverlay {
 		this.cachedLines = undefined;
 	}
 
+	/** Add the current item to the orchestrate command in the editor, or remove it. */
+	private queue(): void {
+		if (!("items" in this.load)) return;
+		const at = this.matching[this.index];
+		if (at === undefined) return;
+		const item = this.load.items[at]!;
+		const draft = this.editor.get();
+		const status = fieldValue(item, "Status") ?? "";
+		if (!queuedIds(draft).includes(item.id) && !/^todo\b/i.test(status)) {
+			this.notice = `${item.id} is ${status}: only Todo items can be queued`;
+			return;
+		}
+		const toggled = toggleQueued(draft, item.id);
+		if ("refusal" in toggled) {
+			this.notice = toggled.refusal;
+			return;
+		}
+		this.editor.set(toggled.text);
+		this.notice = "";
+	}
+
 	handleInput(data: string): void {
 		if (matchesKey(data, "escape") || data === "q" || data === "Q") {
 			this.done();
 			return;
 		}
 		if (!("items" in this.load)) return;
+		if (matchesKey(data, "enter") || matchesKey(data, "o")) {
+			this.queue();
+			this.invalidate();
+			this.requestRender();
+			return;
+		}
 		if (this.cycleFilter(data)) {
 			this.invalidate();
 			this.requestRender();
@@ -518,7 +593,11 @@ class BacklogOverlay {
 		const filterLine = [th.fg("muted", describeFilters(this.filters)), fetchNotice]
 			.filter(Boolean)
 			.join(th.fg("dim", " · "));
-		const help = th.fg("dim", "←/→ item · t/p/s filter · PgUp/PgDn scroll · Esc/q close");
+		const help = th.fg("dim", "←/→ item · t/p/s filter · Enter orchestrate · PgUp/PgDn scroll · Esc/q close");
+		const queued = queuedIds(this.editor.get());
+		const queueLines: string[] = [];
+		if (queued.length > 0) queueLines.push(...wrapTextWithAnsi(th.fg("accent", `Queued for ${ORCHESTRATE}: ${queued.join(", ")}`), textW));
+		if (this.notice) queueLines.push(...wrapTextWithAnsi(th.fg("warning", this.notice), textW));
 
 		if (this.matching.length === 0) {
 			lines.push(rule("╭", "╮", "Backlog"));
@@ -555,13 +634,16 @@ class BacklogOverlay {
 		}
 		// The ID in the muted color while some dependency is not Done.
 		const id = item.unmetDependencies ? th.fg("muted", item.id) : item.id;
-		const heading = id + styleInline(th, item.heading.slice(item.id.length));
+		const heading =
+			id +
+			styleInline(th, item.heading.slice(item.id.length)) +
+			(queued.includes(item.id) ? th.fg("accent", " (queued)") : "");
 		const title = wrapTextWithAnsi(th.bold(heading), textW);
 
 		const body: string[] = [];
 		for (const l of item.body) body.push(...renderBodyLine(th, l, textW, item.doneDependencies));
 
-		const fixed = 2 /* borders */ + 2 /* header, filters */ + origin.length + 1 /* separator */ + title.length + 1 /* blank */ + 1 /* separator */ + 1 /* help */;
+		const fixed = 2 /* borders */ + 2 /* header, filters */ + origin.length + queueLines.length + 1 /* separator */ + title.length + 1 /* blank */ + 1 /* separator */ + 1 /* help */;
 		this.bodyHeight = Math.max(3, totalHeight - fixed);
 		const maxScroll = Math.max(0, body.length - this.bodyHeight);
 		if (this.scroll > maxScroll) this.scroll = maxScroll;
@@ -572,6 +654,7 @@ class BacklogOverlay {
 		lines.push(row(` ${header}`));
 		lines.push(row(` ${filterLine}`));
 		for (const l of origin) lines.push(row(` ${l}`));
+		for (const l of queueLines) lines.push(row(` ${l}`));
 		lines.push(rule("├", "┤"));
 		for (const l of title) lines.push(row(` ${l}`));
 		lines.push(row(""));
@@ -689,6 +772,7 @@ export default function (pi: ExtensionAPI) {
 							closed = true;
 							done();
 						},
+						{ get: () => ctx.ui.getEditorText(), set: (text) => ctx.ui.setEditorText(text) },
 					);
 					if ("items" in load) void refreshFromBranches(cwd, load.lookup, overlay, () => closed);
 					return overlay;

@@ -184,7 +184,7 @@ test('--help gives the syntax of every command in one call, and each command kee
     assert.ok(commands.some((words) => words[0] === name), `${name} listed`);
   }
   for (const name of ['add', 'open', 'edit']) assert.ok(lines.some((line) => line.startsWith(`version ${name} `)), `version ${name}`);
-  assert.ok(lines.includes('done --outcome OUTCOME [--changelog ENTRY] id'));
+  assert.ok(lines.includes('done --outcome OUTCOME [--changelog ENTRY] [--manual-check TEXT] id'));
   assert.ok(lines.includes('changelog [id]'));
   assert.ok(lines.some((line) => line.startsWith('show ') && line.includes('[--full]')));
   assert.ok(lines.some((line) => line.startsWith('edit ') && line.includes('[--changelog ENTRY]')));
@@ -192,7 +192,7 @@ test('--help gives the syntax of every command in one call, and each command kee
   assert.ok(!help.includes('[-h]'));
 
   const done = f.cli('done', '--help');
-  assert.match(done, /^usage: backlog\.py done \[-h\] --outcome OUTCOME \[--changelog ENTRY\] id/);
+  assert.match(done, /^usage: backlog\.py done \[-h\] --outcome OUTCOME \[--changelog ENTRY\]\s+\[--manual-check TEXT\]\s+id/);
   assert.match(done, /--changelog ENTRY\s+user-visible change/);
   const wrong = f.run('nope');
   assert.notEqual(wrong.status, 0);

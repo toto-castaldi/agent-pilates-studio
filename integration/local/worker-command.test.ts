@@ -26,14 +26,17 @@ test('Herdr and manual launch preserve the configured worker arguments', () => {
     executable('pi', 'require("node:fs").writeFileSync(process.env.WORKER_LOG, JSON.stringify({args: process.argv.slice(2), cwd: process.cwd()}));');
     executable('hc', [
       'const fs = require("node:fs"), cp = require("node:child_process");',
-      'const args = process.argv.slice(2); fs.writeFileSync(process.env.HC_LOG, JSON.stringify(args));',
+      'const args = process.argv.slice(2);',
+      // `hc get` of the orchestrator terminal: only the *.space label may be copied to the worker.
+      'if (args[0] === "get") { if (args[1] !== process.env.HC_TERMINAL_ID) process.exit(4); console.log(JSON.stringify({labels: {"herdr.space": "synthetic-space", "herdr.tab": "synthetic-tab", other: "x"}})); process.exit(0); }',
+      'fs.writeFileSync(process.env.HC_LOG, JSON.stringify(args));',
       'const index = args.indexOf("--cwd"); if (args[0] !== "run" || index < 0) process.exit(2);',
       'const result = cp.spawnSync(args[index + 2], args.slice(index + 3), {cwd: args[index + 1], env: process.env, encoding: "utf8"});',
       'if (result.error || result.status !== 0) { console.error(result.error || result.stderr); process.exit(3); }',
     ].join('\n'));
     const env = {
       PATH: `${bin}:${process.env.PATH}`, HOME: root, SHELL: '/bin/bash', TERM: 'dumb',
-      WORKER_LOG: workerLog, HC_LOG: hcLog,
+      WORKER_LOG: workerLog, HC_LOG: hcLog, HC_TERMINAL_ID: 'synthetic-orchestrator',
     };
     const agents = readFileSync('AGENTS.md', 'utf8');
     const configured = /^- \*\*Worker agent command:\*\* `([^`]+)`$/m.exec(agents)?.[1];
@@ -41,7 +44,7 @@ test('Herdr and manual launch preserve the configured worker arguments', () => {
     const skill = readFileSync('.agents/skills/orchestrate/SKILL.md', 'utf8');
     const herdrGuide = readFileSync('.agents/skills/orchestrate/herdr.md', 'utf8');
     const manualGuide = readFileSync('.agents/skills/orchestrate/manual.md', 'utf8');
-    const template = /```bash\n\s*(hc run --bg --json --no-parent[\s\S]*?)\n\s*```/.exec(herdrGuide)?.[1];
+    const template = /```bash\n((?:eval [\s\S]*?\n)?hc run --bg --json --no-parent[\s\S]*?)\n```/.exec(herdrGuide)?.[1];
     assert.ok(template, 'actual Herdr launch command missing');
     assert.ok(herdrGuide.includes('`<repo>-<id>`'));
     assert.ok(herdrGuide.includes('at most 32 characters'));
@@ -63,12 +66,13 @@ test('Herdr and manual launch preserve the configured worker arguments', () => {
       assert.ok(args.includes('--no-parent'));
       assert.ok(!args.includes('--outlive-parent'));
       assert.ok(args.includes('herdr.space=synthetic-space'));
+      assert.ok(!args.includes('herdr.tab=synthetic-tab') && !args.includes('other=x'));
       assert.deepEqual(args.slice(0, 4), ['run', '--bg', '--json', '--no-parent']);
       assert.deepEqual(args.slice(-commandArgs.length - 2), ['node', ...commandArgs, task]);
       // Manual mode uses the same configured command with the task as one shell argument.
       assert.ok(manualGuide.includes('&& <worker command> "<task>"'));
       // Outside Claude Code the worker command is the configured one.
-      assert.ok(skill.includes('otherwise it is `Worker agent command`'));
+      assert.ok(skill.includes('otherwise `Worker agent command`'));
       run(`cd ${project} && ${command} "${task}"`);
     }
   } finally {

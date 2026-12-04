@@ -1,6 +1,6 @@
 # Development Process
 
-**Process version:** 4.5.0
+**Process version:** 4.10.0
 
 **Template:** https://github.com/toto-castaldi/agile-project-template
 
@@ -83,10 +83,11 @@ Every state change goes through a CLI command in the same commit as the work tha
 - `main` is always releasable. Every item is developed in its own branch from an up-to-date `main`: `<prefix><ID>-<short-slug>`, slug in lowercase kebab-case. One item per branch.
 - A new item is added only on a clean, up-to-date `main`, in one documentation-only commit, never on an item branch (`docs/process/git.md` §1).
 - Other branches: `backlog/<short-slug>` for other backlog grooming, `release/vX.Y.Z` for releases (`docs/process/git.md` §2).
+- Adopting a template release is not an item: it is committed directly on `main` (`docs/process/release.md` §2).
 
 ### 5.2 Commits
 
-`<type>(<ID>): <description>`, description in the project language. Types: `feat`, `fix`, `docs`, `test`, `refactor`, `chore` (process, tooling, backlog state changes, configuration), `merge`, `release`. No secrets, credentials or local agent state.
+`<type>(<ID>): <description>`, description in the project language; a template adoption uses `template` in place of the ID. Types: `feat`, `fix`, `docs`, `test`, `refactor`, `chore` (process, tooling, backlog state changes, configuration), `merge`, `release`. No secrets, credentials or local agent state.
 
 ### 5.3 Merge
 
@@ -96,7 +97,7 @@ Merging into `main` is **never automatic**: leave the work committed in the item
 
 An item is `Done` only when:
 
-1. all acceptance criteria are satisfied;
+1. all acceptance criteria are satisfied; a check that only the user can do by hand (for example in a real browser or device) is not a reason to block: it is recorded as a manual check (`backlog done --manual-check`) and the user verifies it before the item is reported finished and always before the merge (`backlog verify`, `docs/process/backlog.md` §3);
 2. the closing gate of `AGENTS.md` §6 passes: lint, typecheck, build and in-memory unit tests only, which run without test-created processes, filesystem, git, network or Docker (installing dependencies and compiling are preparation). The same gate runs before a merge is pushed and when closing a version; adding a backlog item needs no gate;
 3. new behavior is covered by tests at the cheapest level that proves it, bugs have a regression test, and integration and end-to-end suites are run separately, during the item, whenever needed to prove the criteria; they are not part of the closing gate;
 4. no secrets are in files, commits or logs;
@@ -112,8 +113,9 @@ If a criterion cannot be met, the item is not `Done`: keep working, mark it `Blo
 
 1. At the start of a session, run `backlog status`, then `backlog show` for the relevant items.
 2. Before working on an item, read the files listed by `backlog docs --for <ID>`, and only those.
-3. New work not in the backlog is added first (and to requirements if it changes behavior).
+3. New work not in the backlog is added first (and to requirements if it changes behavior). Adopting a template release is the only exception (`docs/process/release.md` §2).
 4. If a request is ambiguous, conflicts with documents or changes the scope of the version, ask before acting.
 5. Report outcomes faithfully: failing tests, skipped steps and unverified behavior are stated explicitly.
+6. Keep verbose output out of the context: run the gate, test suites and builds with their output redirected to a log file outside the repository, show only the summary and the failures, and read the log only when something fails.
 
 The procedures are the skills in `.agents/skills/`; their rules apply even when work is requested in natural language. Other agent tooling, such as read-only viewers, never changes these rules.

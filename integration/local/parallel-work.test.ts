@@ -417,7 +417,7 @@ test('parallel work settings and instructions keep the studio protections', () =
   assert.ok(skill.includes('`Worker agent command` [`pi --approve`]'));
   assert.ok(readFileSync('.agents/skills/kickoff/SKILL.md', 'utf8').includes('`Worker agent command` (default `pi --approve`; not used when the orchestrator runs in Claude Code)'));
   // Claude Code orchestrators bypass the configured command: the studio documents the risk and keeps the clone protections.
-  assert.ok(skill.includes('workers are Claude Code sessions started with `--dangerously-skip-permissions`'));
+  assert.ok(skill.includes('workers are Claude Code sessions with `--dangerously-skip-permissions`'));
   assert.ok(agents.includes('Un orchestratore eseguito in Claude Code ignora `Worker agent command`'));
   assert.ok(agents.includes('Le protezioni dei clone sotto valgono in ogni modalità.'));
   for (const phrase of [
@@ -440,14 +440,14 @@ test('parallel work settings and instructions keep the studio protections', () =
     assert.ok(`${skill}\n${guides}`.includes(phrase), phrase);
   }
   const processDoc = readFileSync('docs/PROCESS.md', 'utf8');
-  assert.match(processDoc, /\*\*Process version:\*\* 4\.5\.0/);
+  assert.match(processDoc, /\*\*Process version:\*\* 4\.10\.0/);
   for (const phrase of ['**only** through the CLI', 'read with `date +%F`', 'The merge commit contains only the merge and its conflict resolution']) {
     assert.ok(`${processDoc}\n${readFileSync('docs/process/git.md', 'utf8')}`.includes(phrase), phrase);
   }
   const parallelDoc = readFileSync('docs/PROCESS-PARALLEL.md', 'utf8');
   // From v4.4.0 the orchestrator rules (not blocking, main not ahead of origin/main) live in the orchestrate skill, checked above.
   for (const phrase of ['Its procedure and rules are the `orchestrate` skill', 'By default the launch is the **go**',
-    'it reports `ready` with the plan and the questions, stops', 'They report `started`, `ready`, `done` or `blocked`',
+    'it reports `ready` with the plan and the questions, stops', 'They report `started`, `ready`, `check`, `done` or `blocked`',
     'Workers never merge, never push `main`, never remove clones and never start other agents',
     'removes each merged clone right after its merge without asking (unless it holds uncommitted or unpushed work)']) {
     assert.ok(parallelDoc.includes(phrase), phrase);

@@ -39,13 +39,16 @@ ITEM_FIELDS = (
     "branch", "dependencies", "dependency_override", "requirements",
     "design_references", "description", "found_in", "steps_to_reproduce",
     "expected", "actual", "acceptance_criteria", "remarks", "blocked_by", "outcome",
-    "changelog", "closed_at",
+    "manual_checks", "manual_check_result", "changelog", "closed_at",
 )
 ITEM_REQUIRED = (
     "id", "title", "epic", "type", "priority", "status",
     "dependencies", "acceptance_criteria",
 )
-ITEM_LISTS = ("dependencies", "requirements", "design_references", "acceptance_criteria", "remarks", "scope_changes")
+ITEM_LISTS = (
+    "dependencies", "requirements", "design_references", "acceptance_criteria", "remarks", "manual_checks",
+    "scope_changes",
+)
 VERSION_FIELDS = ("id", "goal", "state", "closed_at", "scope_changes")
 VERSION_REQUIRED = ("id", "goal", "state")
 EPIC_FIELDS = ("id", "title", "scope")
@@ -495,6 +498,12 @@ def check_status(store, iid, item, prefix, errors) -> None:
             errors.append((iid, f"invalid changelog {changelog!r}: use '<{'|'.join(CHANGELOG_SECTIONS)}>: <text>'"))
         if status != "Done":
             errors.append((iid, f"{status} with changelog"))
+    if item.get("manual_checks") and status != "Done":
+        errors.append((iid, f"{status} with manual_checks"))
+    if item.get("manual_check_result") and not item.get("manual_checks"):
+        errors.append((iid, "manual_check_result without manual_checks"))
+    if pending_manual_checks(item) and store.versions.get(item.get("version"), {}).get("state") == "Closed":
+        errors.append((iid, f"manual checks pending in closed version {item.get('version')}"))
     if status in ("Done", "Dropped"):
         if not item.get("outcome"):
             errors.append((iid, f"{status} without outcome"))
@@ -505,6 +514,11 @@ def check_status(store, iid, item, prefix, errors) -> None:
             errors.append((iid, f"{status} with outcome or closed_at"))
         if store.versions.get(item.get("version"), {}).get("state") == "Closed":
             errors.append((iid, f"{status} in closed version {item.get('version')}"))
+
+
+def pending_manual_checks(item: dict) -> list:
+    """The manual checks the user has still to do on a Done item, before its merge."""
+    return [] if item.get("manual_check_result") else list(item.get("manual_checks") or [])
 
 
 def check_dependencies(store, iid, item, errors) -> None:
@@ -765,6 +779,7 @@ def build_status(store: Store) -> dict:
         "versions": [progress(store, v) for v in sorted(open_ids, key=version_key)],
         "in_progress": in_progress, "blocked": blocked, "ready": store.ready(),
         "completed": store.done(), "closed_versions": closed, "notes": notes,
+        "manual_checks": sorted((i for i in active if pending_manual_checks(i)), key=lambda i: item_key(i["id"])),
     }
 
 
@@ -784,7 +799,8 @@ def cmd_status(store: Store, args) -> int:
     data = build_status(store)
     if args.json:
         slim = {
-            key: limited(data[key])[0] for key in ("in_progress", "blocked", "ready", "completed", "closed_versions")
+            key: limited(data[key])[0]
+            for key in ("in_progress", "blocked", "manual_checks", "ready", "completed", "closed_versions")
         }
         print(json.dumps({**data, **slim, "notes": data["notes"][:NOTES_LIMIT]}, ensure_ascii=False, indent=2))
         return 0
@@ -796,6 +812,11 @@ def cmd_status(store: Store, args) -> int:
         print(f"  {entry['version']}: {entry['done']}/{entry['total']} done ({entry['percent']}%) · {counts}")
     print_section("In progress", data["in_progress"], lambda i: f"{summary_line(i)} [{i.get('branch')}]")
     print_section("Blocked", data["blocked"], lambda i: f"{summary_line(i)} — {shorten(i.get('blocked_by', ''))}")
+    if data["manual_checks"]:
+        print_section(
+            "Manual checks pending", data["manual_checks"],
+            lambda i: f"{summary_line(i)} — {len(pending_manual_checks(i))} to verify before the merge",
+        )
     print_section("Ready", data["ready"], summary_line)
     print_section(
         "Recently completed", data["completed"], lambda i: f"{i.get('closed_at')} {summary_line(i)}", RECENT_LIMIT,
@@ -885,6 +906,12 @@ def item_lines(item: dict, short: bool = False) -> list[str]:
         lines.append(f"- **Blocked by:** {item['blocked_by']}")
     if item.get("outcome"):
         lines.append(f"- **Outcome:** {text(item['outcome'])} ({item.get('closed_at')})")
+    if item.get("manual_checks"):
+        state = "verified" if item.get("manual_check_result") else "pending, verify before the merge"
+        lines.append(f"- **Manual checks ({state}):**")
+        lines.extend(f"  - {check}" for check in item["manual_checks"])
+    if item.get("manual_check_result"):
+        lines.append(f"- **Manual check result:** {text(item['manual_check_result'])}")
     if item.get("changelog"):
         lines.append(f"- **Changelog:** {item['changelog']}")
     return lines
@@ -995,6 +1022,12 @@ def apply_item_arguments(item: dict, args) -> None:
         if args.changelog and item.get("status") != "Done":
             raise BacklogError(f"{item['id']} is not Done: the changelog is set with done --changelog")
         item["changelog"] = changelog_entry(args.changelog) if args.changelog else ""
+    if getattr(args, "outcome", None) is not None:
+        if item.get("status") not in ("Done", "Dropped"):
+            raise BacklogError(f"{item['id']} is {item.get('status')}: only a Done or Dropped item has an outcome to correct")
+        if not args.outcome.strip():
+            raise BacklogError(f"{item['id']}: the outcome cannot be empty")
+        item["outcome"] = args.outcome
 
 
 def changelog_entry(value: str) -> str:
@@ -1092,6 +1125,8 @@ def cmd_done(store: Store, args) -> int:
     item = dict(store.item(args.id))
     require_status(item, ("In Progress",), "complete")
     item.update(status="Done", outcome=args.outcome, closed_at=today())
+    if args.manual_check:
+        item["manual_checks"] = [" ".join(check.split()) for check in args.manual_check]
     if args.changelog:
         item["changelog"] = changelog_entry(args.changelog)
     save(store, "items", item)
@@ -1104,11 +1139,25 @@ def cmd_reopen(store: Store, args) -> int:
     item = dict(store.item(args.id))
     require_status(item, ("Done",), "reopen")
     item["status"] = "In Progress" if item.get("branch") else "Todo"
-    item.pop("outcome", None)
-    item.pop("changelog", None)
-    item.pop("closed_at", None)
+    for field in ("outcome", "manual_checks", "manual_check_result", "changelog", "closed_at"):
+        item.pop(field, None)
     save(store, "items", item)
     print(f"{item['id']} {item['status']}")
+    return 0
+
+
+def cmd_verify(store: Store, args) -> int:
+    store.require_loaded()
+    item = dict(store.item(args.id))
+    require_status(item, ("Done",), "verify")
+    if not pending_manual_checks(item):
+        raise BacklogError(f"{item['id']} has no pending manual checks")
+    result = " ".join(args.result.split())
+    if not result:
+        raise BacklogError("the result is empty")
+    item["manual_check_result"] = result
+    save(store, "items", item)
+    print(f"{item['id']} manual checks verified")
     return 0
 
 
@@ -1231,6 +1280,12 @@ def cmd_close_version(store: Store, args) -> int:
     )
     if pending:
         raise BacklogError(f"version {args.id} has unfinished items: {', '.join(pending)}")
+    unchecked = sorted(
+        (i["id"] for i in store.items.values() if i.get("version") == args.id and pending_manual_checks(i)),
+        key=item_key,
+    )
+    if unchecked:
+        raise BacklogError(f"version {args.id} has manual checks pending: {', '.join(unchecked)} (backlog verify)")
     save(store, "versions", {**version, "state": "Closed", "closed_at": today()})
     print(f"{args.id} Closed")
     return 0
@@ -2108,7 +2163,7 @@ def template_check(root: Path) -> dict:
     report["message"] = (
         f"Template update available: process version {report['latest']} ({level}, {upgrade}); "
         f"this project uses {report['current']}. Release notes: {releases}. "
-        "Adopt it in a task/ item (docs/process/release.md §2)."
+        "Adopt it with the update-template skill (docs/process/release.md §2)."
     )
     return report
 
@@ -2131,19 +2186,19 @@ def cmd_template_check(store: Store, args) -> int:
 
 
 def add_item_options(parser: argparse.ArgumentParser, creating: bool) -> None:
-    parser.add_argument("--title", required=creating)
+    parser.add_argument("--title", required=creating, help="short title, in the project language")
     parser.add_argument("--version", help="an empty value on edit makes the item unassigned")
-    parser.add_argument("--epic", required=creating)
-    parser.add_argument("--priority", required=creating, choices=None if not creating else PRIORITIES)
-    parser.add_argument("--module")
+    parser.add_argument("--epic", required=creating, help="epic ID, e.g. EPIC-001")
+    parser.add_argument("--priority", required=creating, choices=None if not creating else PRIORITIES, help="P0, P1 or P2")
+    parser.add_argument("--module", help="module ID of docs/design/modules.md, e.g. MOD-001")
     parser.add_argument("--dependencies", metavar="IDS", help="comma-separated item IDs")
     parser.add_argument("--requirements", metavar="IDS", help="comma-separated requirement IDs")
-    parser.add_argument("--design-references", dest="design_references", metavar="REFS", help="comma-separated references")
-    parser.add_argument("--description")
-    parser.add_argument("--found-in", dest="found_in")
-    parser.add_argument("--steps-to-reproduce", dest="steps_to_reproduce")
-    parser.add_argument("--expected")
-    parser.add_argument("--actual")
+    parser.add_argument("--design-references", dest="design_references", metavar="REFS", help="comma-separated: design/<topic>, requirements/<name>, ADR-NNN, PROCESS §N, process/<name> [§N], AGENTS §N")
+    parser.add_argument("--description", help="optional free text")
+    parser.add_argument("--found-in", dest="found_in", help="Bug: version or commit where it was found")
+    parser.add_argument("--steps-to-reproduce", dest="steps_to_reproduce", help="Bug: steps to reproduce")
+    parser.add_argument("--expected", help="Bug: expected behavior")
+    parser.add_argument("--actual", help="Bug: actual behavior")
     parser.add_argument(
         "--criterion", action="append", required=creating, metavar="TEXT",
         help="acceptance criterion, repeatable; with edit the given list replaces the existing one",
@@ -2151,6 +2206,10 @@ def add_item_options(parser: argparse.ArgumentParser, creating: bool) -> None:
     parser.add_argument("--remark", action="append", metavar="TEXT", help="free remark, repeatable; with edit the given list replaces the existing one")
     if not creating:
         parser.add_argument("--changelog", metavar="ENTRY", help="of a Done item: '<Added|Changed|Fixed|Removed>: <one line>'")
+        parser.add_argument(
+            "--outcome", metavar="TEXT",
+            help="correct the outcome (the reason, if Dropped) of a Done or Dropped item; status, version and closing date stay",
+        )
 
 
 COMPACT_HELP_INTRO = (
@@ -2182,7 +2241,7 @@ def compact_help(parser: argparse.ArgumentParser) -> str:
 
 def reading(subparsers, name: str, handler, help_text: str, branches: bool = True):
     parser = subparsers.add_parser(name, help=help_text)
-    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--json", action="store_true", help="machine-readable output")
     if branches:
         parser.add_argument(
             "--branches", action="store_true",
@@ -2201,10 +2260,10 @@ def writing(subparsers, name: str, handler, help_text: str):
 
 def list_file_parser(subparsers, name: str, file_name: str, help_text: str):
     parser = subparsers.add_parser(name, help=help_text)
-    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--json", action="store_true", help="machine-readable output")
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--add", metavar="TEXT")
-    group.add_argument("--remove", metavar="N", type=int)
+    group.add_argument("--add", metavar="TEXT", help="append one entry")
+    group.add_argument("--remove", metavar="N", type=int, help="remove entry N (1 is the first)")
     parser.set_defaults(handler=lambda store, args: bullets_command(store, args, file_name))
 
 
@@ -2215,12 +2274,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     reading(commands, "status", cmd_status, "short project status")
     listing = reading(commands, "list", cmd_list, "list items; Done and Dropped only on request")
-    listing.add_argument("--version")
-    listing.add_argument("--epic")
-    listing.add_argument("--type", choices=[name for name, _ in TYPES.values()])
-    listing.add_argument("--priority", choices=PRIORITIES)
-    listing.add_argument("--status", choices=STATES)
-    listing.add_argument("--module")
+    listing.add_argument("--version", help="only the items of this version, e.g. v0.2.0")
+    listing.add_argument("--epic", help="only the items of this epic")
+    listing.add_argument("--type", choices=[name for name, _ in TYPES.values()], help="only the items of this type")
+    listing.add_argument("--priority", choices=PRIORITIES, help="only the items of this priority")
+    listing.add_argument("--status", choices=STATES, help="only the items in this state")
+    listing.add_argument("--module", help="only the items of this module")
     listing.add_argument("--include-closed", action="store_true", help="also list Done and Dropped items")
     listing.add_argument("--limit", type=int, default=DEFAULT_LIST_LIMIT, help="0 means no limit")
     ready = reading(commands, "ready", cmd_ready, "Todo items of open versions with all dependencies Done")
@@ -2236,7 +2295,7 @@ def build_parser() -> argparse.ArgumentParser:
     list_file_parser(commands, "ideas", "IDEAS.md", "read or change the unassigned ideas")
 
     add = writing(commands, "add", cmd_add, "create an item and assign its ID")
-    add.add_argument("--type", required=True, choices=list(TYPES))
+    add.add_argument("--type", required=True, choices=list(TYPES), help="US user story, TEC task, SPIKE spike, BUG bug")
     add.add_argument("--unassigned", action="store_true", help="no version yet: the item cannot start until it has one")
     add_item_options(add, creating=True)
     edit = writing(commands, "edit", cmd_edit, "change the fields of an item; an empty value clears an optional field")
@@ -2249,39 +2308,46 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--override-dependencies", metavar="REASON", help="only on explicit user request")
     block = writing(commands, "block", cmd_block, "set Blocked")
     block.add_argument("id")
-    block.add_argument("--reason", required=True)
+    block.add_argument("--reason", required=True, help="what blocks the item; shown as Blocked by")
     resume = writing(commands, "resume", cmd_resume, "leave Blocked")
     resume.add_argument("id")
     done = writing(commands, "done", cmd_done, "In Progress to Done")
     done.add_argument("id")
-    done.add_argument("--outcome", required=True)
+    done.add_argument("--outcome", required=True, help="what was delivered and verified")
     done.add_argument("--changelog", metavar="ENTRY", help="user-visible change: '<Added|Changed|Fixed|Removed>: <one line>'")
+    done.add_argument(
+        "--manual-check", dest="manual_check", action="append", metavar="TEXT",
+        help="a check only the user can do by hand, repeatable; verified before the merge (verify)",
+    )
+    verify = writing(commands, "verify", cmd_verify, "record the result of the manual checks of a Done item")
+    verify.add_argument("id")
+    verify.add_argument("--result", required=True, help="what the user checked and saw")
     reopen = writing(commands, "reopen", cmd_reopen, "leave Done")
     reopen.add_argument("id")
     drop = writing(commands, "drop", cmd_drop, "set Dropped; the file is kept so the ID is never reused")
     drop.add_argument("id")
-    drop.add_argument("--reason", required=True)
+    drop.add_argument("--reason", required=True, help="why the item is dropped")
 
     version = commands.add_parser("version", help="version records").add_subparsers(dest="action", required=True)
     version_add = writing(version, "add", cmd_version_add, "create a version, Open unless --planned")
     version_add.add_argument("id")
-    version_add.add_argument("--goal", required=True)
+    version_add.add_argument("--goal", required=True, help="what the version delivers")
     version_add.add_argument("--planned", action="store_true", help="a future version, not open yet")
     version_open = writing(version, "open", cmd_version_open, "Planned to Open")
     version_open.add_argument("id")
     version_edit = writing(version, "edit", cmd_version_edit, "change the goal or record a scope change")
     version_edit.add_argument("id")
-    version_edit.add_argument("--goal")
+    version_edit.add_argument("--goal", help="new goal of the version")
     version_edit.add_argument("--scope-change", dest="scope_change", metavar="TEXT", help="appended with today's date")
 
     epic = commands.add_parser("epic", help="epic records").add_subparsers(dest="action", required=True)
     epic_add = writing(epic, "add", cmd_epic_add, "create an epic and assign its ID")
-    epic_add.add_argument("--title", required=True)
-    epic_add.add_argument("--scope", required=True)
+    epic_add.add_argument("--title", required=True, help="short title")
+    epic_add.add_argument("--scope", required=True, help="what the epic covers")
     epic_edit = writing(epic, "edit", cmd_epic_edit, "change title or scope")
     epic_edit.add_argument("id")
-    epic_edit.add_argument("--title")
-    epic_edit.add_argument("--scope")
+    epic_edit.add_argument("--title", help="new title")
+    epic_edit.add_argument("--scope", help="new scope")
 
     importer = writing(commands, "import-md", cmd_import_md, "migrate a BACKLOG.md into an empty store")
     importer.add_argument("--from", dest="source", type=Path, help="default: BACKLOG.md of the project")
@@ -2311,7 +2377,7 @@ def build_parser() -> argparse.ArgumentParser:
         commands, "template-check", cmd_template_check,
         "compare the Process version with the latest release of the template; never fails, read-only",
     )
-    check_template.add_argument("--format", choices=("text", "json", "claude-hook"), default="text")
+    check_template.add_argument("--format", choices=("text", "json", "claude-hook"), default="text", help="claude-hook: the JSON of a Claude Code SessionStart hook")
     check_template.add_argument("--quiet", action="store_true", help="with text, print only when an update is available")
     parser.format_help = lambda: compact_help(parser)
     parser.format_usage = lambda: f"usage: {parser.prog} <command> [options] (--help lists the commands)\n"

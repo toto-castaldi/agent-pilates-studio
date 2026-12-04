@@ -43,6 +43,10 @@ declare module 'claude-code' {
       filters: Shaped<BacklogFilters>
       current: Shaped<string>
       data: Shaped<BacklogData>
+      /** IDs of the `/orchestrate` command in the prompt. */
+      queued: Shaped<string[]>
+      /** Why the last Enter did not queue the item; empty when it did. */
+      notice: Shaped<string>
     }
   }
 }

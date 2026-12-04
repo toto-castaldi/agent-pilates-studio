@@ -22,9 +22,10 @@ Optional mode in which one agent, the orchestrator, runs several items at the sa
 - **Workers:** each worker handles exactly one item, in its own clone.
   - A fresh clone must be workable as it is. There is no setup hook: the worker prepares whatever the project documents (for example the install command in `AGENTS.md` §6).
   - A launched worker runs the start of the `start-task` procedure in its clone: it claims the item (branch created and pushed, `In Progress`, §1), reads the referenced requirements and design, and prepares a short plan (approach, files it will touch).
+  - Before launching, the orchestrator asks the user the choices that the item, requirements and design do not settle, and passes the answers in the worker's task, so that most workers need no go.
   - By default the launch is the **go**: without open questions, the worker reports `started` to the orchestrator with its plan and implements the item.
   - With open questions for the user (a choice the item, requirements and design do not settle), it reports `ready` with the plan and the questions, stops, and implements only after an explicit go from the user, given directly in the worker or relayed by the orchestrator. When the user asks at launch to review the plans first, every worker reports `ready` and waits for the go.
-  - It completes the item with the `finish-task` procedure, pushing the item branch on every state change (§1).
+  - It completes the item with the `finish-task` procedure, pushing the item branch on every state change (§1). A check only the user can do by hand does not block it: it is recorded as a manual check (`docs/PROCESS.md` §6), and the worker reports `check` with the list of checks, stops and waits for the user's result, given directly in the worker or relayed by the orchestrator. It records the result (`finish-task` §5) and reports `done` only after every check has passed; never before.
   - Workers never merge, never push `main`, never remove clones and never start other agents.
-  - They report `started`, `ready`, `done` or `blocked`, with a short detail, to the orchestrator.
+  - They report `started`, `ready`, `check`, `done` or `blocked`, with a short detail, to the orchestrator.
 - **Release:** on explicit user request, a claimed item whose worker is waiting for the go and whose branch contains nothing but the start commit can be released: its branch is deleted and its clone removed, as an exception to `docs/process/git.md` §3. On `main` the item is still `Todo`.

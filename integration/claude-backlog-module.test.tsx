@@ -4,7 +4,7 @@ import { expect, test } from 'claude-code/testing'
 import { fixtures } from './fixture.ts'
 
 function backend(on) {
-  const state = { mode: 'viewer', focused: true, calls: [], opened: [], closed: [], registered: [], toasts: [] }
+  const state = { mode: 'viewer', focused: true, calls: [], opened: [], closed: [], registered: [], toasts: [], prompt: '', fills: [] }
   on('process.run', async (_, e) => {
     state.calls.push(e)
     expect(e.argv.slice(0, 4)).toEqual(['python3', '.agents/tools/backlog.py', 'export', '--json'])
@@ -28,6 +28,9 @@ function backend(on) {
   on('ui.panes', async () => ({ value: [{ id: 'backlog', isFocused: state.focused }] }))
   on('ui.toast', async (_, e) => { state.toasts.push(e); return { value: {} } })
   on('clock.sleep', async () => ({ value: null }))
+  // Since template v4.9.0 the pane reads the prompt for the orchestrate queue and fills it only on close.
+  on('prompt.read', async () => ({ value: { text: state.prompt } }))
+  on('prompt.fill', async (_, e) => { state.fills.push(e); state.prompt = e.text; return { value: {} } })
   on('command.register', async (_, e) => { state.registered.push(e); return { value: {} } })
   on('session.start', async (_, e) => e)
   return state
