@@ -1,0 +1,33 @@
+{
+  "id": "SPIKE-005",
+  "title": "Modello e livello di thinking più economici con qualità sufficiente",
+  "version": "v0.6.0",
+  "epic": "EPIC-002",
+  "module": "MOD-001",
+  "type": "Spike",
+  "priority": "P1",
+  "status": "Todo",
+  "dependencies": [],
+  "requirements": [
+    "REQ-AGENT-002",
+    "REQ-NFR-006",
+    "REQ-OPS-011",
+    "REQ-NFR-002",
+    "REQ-NFR-005"
+  ],
+  "design_references": [
+    "design/conversation-tests",
+    "design/configuration",
+    "design/usage-metrics",
+    "design/integrations"
+  ],
+  "description": "I costi dei token del modello sono ritenuti troppo alti e potrebbero crescere. Con OpenRouter l'operatore può scegliere modello e livello di thinking (PILATES_MODEL, PILATES_REASONING_EFFORT, REQ-AGENT-002), ma prima di cambiarli bisogna verificarne l'intelligenza. Lo spike cerca una combinazione più conveniente con qualità sufficiente, misurata con prove reali sulla coerenza delle risposte tramite l'intero catalogo conversazionale (REQ-NFR-006). Non cambia la configurazione di produzione né il predefinito: l'adozione è un item successivo.",
+  "acceptance_criteria": [
+    "Il rapporto in docs/spikes/ risponde a: costo attuale per turno della combinazione di produzione, dalle metriche d'uso; candidati OpenRouter (modello e livello di thinking) compatibili con tool calling e finestra di contesto necessaria, con prezzi datati; esito del catalogo e costo misurato per ciascun candidato provato; combinazione raccomandata e risparmio atteso.",
+    "Il riferimento è l'intero catalogo conversazionale eseguito con modello e livello di thinking attuali; ogni candidato è provato sullo stesso catalogo e sulla stessa revisione del contesto, con almeno due esecuzioni per il riferimento e per i candidati finali, registrando esiti per scenario e instabilità.",
+    "Un candidato ha qualità sufficiente solo se supera l'intero catalogo con esiti non peggiori del riferimento: nessuno scenario superato dal riferimento fallisce stabilmente e lo stato del database atteso non regredisce; le differenze sono motivate nel rapporto.",
+    "I costi confrontati sono quelli riportati da OpenRouter per le esecuzioni, senza stime per i dati non restituiti; il rapporto indica come sono stati raccolti.",
+    "Le prove reali usano solo dati sintetici e credenziali fornite dall'utente, entro un budget di spesa concordato con l'utente prima delle esecuzioni; rapporto e log non contengono segreti, numeri o dati personali.",
+    "Lo spike non modifica la configurazione di produzione, il predefinito di REQ-AGENT-002 né le istruzioni dell'agente; le raccomandazioni indicano gli item successivi per l'adozione."
+  ]
+}
