@@ -1,0 +1,34 @@
+{
+  "id": "TEC-061",
+  "title": "Accesso diretto a Grafana di produzione dalla rete Tailscale",
+  "version": "v0.6.0",
+  "epic": "EPIC-007",
+  "module": "MOD-001",
+  "type": "Task",
+  "priority": "P2",
+  "status": "Todo",
+  "dependencies": [],
+  "requirements": [
+    "REQ-OPS-012",
+    "REQ-NFR-002",
+    "REQ-OPS-005"
+  ],
+  "design_references": [
+    "design/usage-metrics",
+    "design/production",
+    "design/security"
+  ],
+  "description": "Oggi la dashboard Grafana di produzione è pubblicata solo su 127.0.0.1:13100 di jarvis e l'operatore deve aprire un tunnel ssh -L. jarvis e il laptop dell'operatore sono nella stessa tailnet: l'operatore vuole aprire Grafana direttamente dal nome MagicDNS di jarvis sulla porta 13100. Scelta concordata: Compose pubblica la porta di Grafana, oltre che su loopback, anche sull'indirizzo IP Tailscale di jarvis indicato in prod.env, mantenendo la porta 13100. HTTP dentro la VPN cifrata, senza tailscale serve. Sviluppo invariato (solo loopback).",
+  "acceptance_criteria": [
+    "In produzione Grafana risponde su http://<indirizzo Tailscale di jarvis>:13100, raggiungibile anche con il nome MagicDNS di jarvis dal laptop nella tailnet, senza tunnel SSH, e resta disponibile su 127.0.0.1:13100.",
+    "La porta di Grafana non è pubblicata su altre interfacce (0.0.0.0, IP pubblico, rete LAN) né instradata dal tunnel o dall'hostname pubblico, che continuano a esporre solo il webhook; verificato con l'elenco delle porte pubblicate da Docker e delle socket in ascolto.",
+    "L'indirizzo Tailscale è una nuova chiave opzionale e validata di prod.env (solo indirizzo IPv4 della rete Tailscale 100.64.0.0/10); senza la chiave il comportamento resta solo loopback. Né l'indirizzo né l'hostname reale della tailnet compaiono nel repository, negli esempi o nei test, che usano valori sintetici.",
+    "In sviluppo Grafana resta pubblicata solo su 127.0.0.1; start:local rifiuta la chiave di produzione come oggi rifiuta progetto e volumi di produzione.",
+    "Il comportamento dopo un riavvio di jarvis è verificato e documentato: se Docker riavvia il container prima che l'interfaccia Tailscale abbia l'indirizzo, si documenta l'effetto sul solo Grafana e il ripristino manuale, senza introdurre automatismi sul server oltre quelli ammessi (REQ-OPS-009, REQ-OPS-010); gateway, broker e PostgreSQL non devono risentirne.",
+    "L'accesso resta autenticato con l'utente admin e la password della configurazione privata; login anonimo e le altre restrizioni di Grafana restano invariate.",
+    "Design usage-metrics, production e security, procedura TEC-035, esempio di prod.env e README sono aggiornati; test di unità della validazione della nuova chiave e test:grafana o una prova Compose dimostrano il binding con un indirizzo sintetico."
+  ],
+  "remarks": [
+    "Cambio di scope della v0.6.0 concordato il 2026-12-05: porta 13100, bind sull'IP Tailscale, priorità P2."
+  ]
+}
