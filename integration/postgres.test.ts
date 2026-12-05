@@ -12,6 +12,10 @@ import { bindAgent, legacyContext, ownerContext, seedIdentities, UNIFIED_IDENTIT
 import { checkTeachers } from './teacher-checks.js';
 import { checkLessonFunctions } from './lesson-checks.js';
 import { checkPlannedParticipations } from './planned-checks.js';
+import { checkUsageDiagnosis } from './usage-checks.js';
+import { legacyUsageEvent } from './usage-fixtures.js';
+
+const RESPONSE_TIME_MIGRATION = '20261204000000_response_time_diagnosis';
 
 test('Prisma and isolated PostgreSQL roles enforce DML without schema DDL', { timeout: 420_000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'pilates-db-test-'));
@@ -119,6 +123,23 @@ test('Prisma and isolated PostgreSQL roles enforce DML without schema DDL', { ti
         ('Synthetic', 'InstructorOne'), ('Synthetic', 'InstructorTwo'), ('Lesson', 'Synthetic'), ('Substitute', 'Synthetic')`);
       await beforeTransition.query('COMMIT');
     } finally { await beforeTransition.end(); }
+    // TEC-060: a usage event written before the response-time diagnosis keeps
+    // its row and stays valid under the new constraints.
+    for (const name of (await readdir('prisma/migrations')).sort()) {
+      if (/^\d{14}_/.test(name) && name >= UNIFIED_IDENTITY_MIGRATION && name < RESPONSE_TIME_MIGRATION) {
+        await cp(join('prisma/migrations', name), join(legacyMigrations, name), { recursive: true });
+      }
+    }
+    execFileSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', legacyConfig], {
+      env: { ...env, DATABASE_URL: legacyUrl.toString() }, stdio: 'pipe', timeout: 90_000,
+    });
+    const beforeDiagnosis = new Client({ host: '127.0.0.1', port, database: 'studio', user: 'studio_broker', password: passwords.broker });
+    await beforeDiagnosis.connect();
+    let legacyUsageId: string;
+    try {
+      legacyUsageId = String((await beforeDiagnosis.query('SELECT studio_private.record_usage_event(NULL, $1::jsonb) AS id',
+        [JSON.stringify(legacyUsageEvent('2026-11-26T09:00:00.000Z', 250))])).rows[0].id);
+    } finally { await beforeDiagnosis.end(); }
     // The Linux server migration path has no host Node.js installation.
     execFileSync('sh', ['scripts/migrate-docker.sh'], {
       env: migrationEnv,
@@ -198,6 +219,8 @@ test('Prisma and isolated PostgreSQL roles enforce DML without schema DDL', { ti
       await lessonAdmin.end();
     }
     await checkAttendance(agent, migrator, broker, client.rows[0].id as string);
+    await checkUsageDiagnosis(migrator, broker, agent, legacyUsageId, () => compose('exec', '-T', 'postgres', 'pg_dump', '--no-password',
+      '-U', 'studio_admin', '-d', 'studio', '--exclude-table-data=studio_private.author_context'));
     await checkPlannedParticipations(agent, migrator, broker, client.rows[0].id as string);
     await checkTeachers(agent, migrator, broker, { ...connection, user: 'studio_agent', password: passwords.agent },
       { one: await teacherId('Synthetic', 'InstructorOne'), two: await teacherId('Synthetic', 'InstructorTwo') });

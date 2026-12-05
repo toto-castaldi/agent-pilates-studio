@@ -44,6 +44,38 @@
         "options": [],
         "sort": 0,
         "hide": 0
+      },
+      {
+        "name": "idle",
+        "label": "Primo turno dopo inattività di almeno",
+        "type": "custom",
+        "query": "30 min : 1800000,1 h : 3600000,4 h : 14400000",
+        "current": {
+          "selected": true,
+          "text": "4 h",
+          "value": "14400000"
+        },
+        "options": [
+          {
+            "selected": false,
+            "text": "30 min",
+            "value": "1800000"
+          },
+          {
+            "selected": false,
+            "text": "1 h",
+            "value": "3600000"
+          },
+          {
+            "selected": true,
+            "text": "4 h",
+            "value": "14400000"
+          }
+        ],
+        "multi": false,
+        "includeAll": false,
+        "hide": 0,
+        "description": "Inattività della conversazione oltre la quale un turno conta come primo dopo inattività; 4 h è il valore predefinito di PILATES_IDLE_COMPACT_SECONDS."
       }
     ]
   },
@@ -618,6 +650,515 @@
         "cellHeight": "sm"
       },
       "description": "Invii a Meta rifiutati (refused, con stato HTTP e codice d'errore) o senza risposta (network)."
+    },
+    {
+      "id": 12,
+      "title": "Scomposizione del tempo di risposta per fase",
+      "type": "barchart",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pilates-metrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 14,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pilates-metrics"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT CASE WHEN conversation_idle_ms >= $idle THEN 'Primo turno dopo inattività' ELSE 'Altri turni' END AS \"Turni\",\n  avg(coalesce(admission_ms, 0)) AS \"Ammissione\",\n  avg(coalesce(queue_ms, 0)) AS \"Attesa prima del turno\",\n  avg(coalesce(preparation_ms, 0)) AS \"Preparazione\",\n  avg(coalesce(compaction_ms, 0)) AS \"Compattazioni\",\n  avg(coalesce(request_ms, 0)) AS \"Richieste al modello\",\n  avg(coalesce(tool_ms, 0)) AS \"Tool\",\n  avg(coalesce(send_ms, 0)) AS \"Invio WhatsApp\",\n  avg(coalesce(unattributed_ms, 0)) AS \"Non attribuito\"\nFROM studio_metrics.usage_events\nWHERE $__timeFilter(received_at) AND (-1 IN ($teacher) OR teacher_id IN ($teacher)) AND turn_kind = 'agent' AND send_attempts IS NOT NULL\nGROUP BY 1\nORDER BY 1 DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "stacking": "normal",
+        "xField": "Turni",
+        "showValue": "auto",
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        },
+        "barWidth": 0.6,
+        "groupWidth": 0.7,
+        "xTickLabelRotation": 0
+      },
+      "description": "Media in millisecondi di ciascuna fase dei turni dell'agente (REQ-OPS-013); le fasi assenti valgono zero, così le barre sommano al tempo complessivo medio. Il primo turno dopo inattività è quello con la conversazione inattiva da almeno la soglia scelta in alto. «Non attribuito» è il tempo che nessuna fase spiega."
+    },
+    {
+      "id": 13,
+      "title": "Primi turni dopo inattività e altri turni",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pilates-metrics"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 48,
+        "w": 10,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pilates-metrics"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT CASE WHEN conversation_idle_ms >= $idle THEN 'Primo turno dopo inattività' ELSE 'Altri turni' END AS \"Turni\", count(*) AS \"Numero\",\n  percentile_cont(0.5) WITHIN GROUP (ORDER BY total_ms) AS \"Mediana\",\n  percentile_cont(0.95) WITHIN GROUP (ORDER BY total_ms) AS \"95° percentile\", max(total_ms) AS \"Massimo\",\n  avg(delivery_ms) AS \"Consegna WhatsApp media\", sum(compactions) AS \"Compattazioni\",\n  100.0 * count(*) FILTER (WHERE agent_reused = false) / count(*) AS \"Agente ricostruito (%)\"\nFROM studio_metrics.usage_events\nWHERE $__timeFilter(received_at) AND (-1 IN ($teacher) OR teacher_id IN ($teacher)) AND turn_kind = 'agent' AND send_attempts IS NOT NULL\nGROUP BY 1\nORDER BY 1 DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Numero"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Compattazioni"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Agente ricostruito (%)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "description": "Tempi di risposta complessivi dei turni dell'agente, separando i primi turni dopo inattività della conversazione (soglia scelta in alto) dagli altri; ritardo di consegna dichiarato da WhatsApp, compattazioni eseguite e quota di turni con l'agente ricostruito anziché già in memoria."
+    },
+    {
+      "id": 14,
+      "title": "Richieste al modello: durata, cache e ritentativi",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pilates-metrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 57,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pilates-metrics"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT CASE WHEN idle >= $idle THEN 'Primo turno dopo inattività' ELSE 'Altri turni' END AS \"Turni\", purpose AS \"Tipo\", count(*) AS \"Richieste\",\n  avg(duration_ms) AS \"Durata media\", max(duration_ms) AS \"Durata massima\", avg(ttft_ms) AS \"Primo token medio\",\n  100.0 * sum(cached_tokens) / nullif(sum(input_tokens), 0) AS \"Token in cache (%)\", sum(retries) AS \"Ritentativi\",\n  count(error_status) AS \"Con errore del provider\", string_agg(DISTINCT provider, ', ') AS \"Fornitori\"\nFROM (SELECT r.event_id, r.received_at, r.teacher_id, r.purpose, r.duration_ms, r.ttft_ms, r.cached_tokens, r.input_tokens, r.retries,\n    r.error_status, r.provider, e.conversation_idle_ms AS idle\n  FROM studio_metrics.usage_model_requests r JOIN studio_metrics.usage_events e ON e.id = r.event_id WHERE e.turn_kind = 'agent') requests\nWHERE $__timeFilter(received_at) AND (-1 IN ($teacher) OR teacher_id IN ($teacher))\nGROUP BY 1, 2\nORDER BY 1 DESC, 2"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Richieste"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Token in cache (%)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ritentativi"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Con errore del provider"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "description": "Ogni richiesta al modello dei turni dell'agente: risposta (main), riassunto di compattazione (compression), titolo o altra ausiliaria. Durata comprensiva di ritentativi e attese; tempo al primo token solo in streaming; quota dei token in ingresso serviti dalla cache del provider; fornitori restituiti da OpenRouter."
+    },
+    {
+      "id": 15,
+      "title": "Compattazioni per motivo ed esito",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pilates-metrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 65,
+        "w": 10,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pilates-metrics"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT CASE reason WHEN 'resume' THEN 'Ripresa dopo inattività' WHEN 'threshold' THEN 'Soglia' ELSE 'Altro' END AS \"Motivo\",\n  CASE outcome WHEN 'committed' THEN 'Eseguita' WHEN 'nothing' THEN 'Nulla da riassumere' WHEN 'blocked' THEN 'Sospesa dopo un errore' ELSE 'Fallita' END AS \"Esito\",\n  count(*) AS \"Compattazioni\", avg(duration_ms) AS \"Durata media\", max(duration_ms) AS \"Durata massima\",\n  avg(tokens_before) AS \"Token prima (stima)\", avg(tokens_after) AS \"Token dopo (stima)\"\nFROM studio_metrics.usage_compactions\nWHERE $__timeFilter(received_at) AND (-1 IN ($teacher) OR teacher_id IN ($teacher))\nGROUP BY 1, 2\nORDER BY 1, 2"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Durata media"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Durata massima"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "description": "Ogni tentativo di compattazione durante i turni, con il motivo, l'esito, la durata (riassunto compreso) e i token stimati da Hermes prima e dopo."
+    },
+    {
+      "id": 16,
+      "title": "Turni più lenti",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pilates-metrics"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 65,
+        "w": 14,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pilates-metrics"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT id AS \"Evento\",\n  received_at AS \"Ricevuto\",\n  coalesce(teacher_first_name || ' ' || teacher_last_name, 'Non censito') AS \"Utilizzatore\",\n  total_ms AS \"Totale\",\n  delivery_ms AS \"Consegna WhatsApp\",\n  conversation_idle_ms AS \"Inattività conversazione\",\n  gateway_idle_ms AS \"Inattività gateway\",\n  gateway_uptime_ms AS \"Dall'avvio del gateway\",\n  CASE agent_reused WHEN true THEN 'in memoria' WHEN false THEN 'ricostruito' END AS \"Agente\",\n  history_messages AS \"Messaggi in cronologia\",\n  admission_ms AS \"Ammissione\",\n  queue_ms AS \"Attesa prima del turno\",\n  preparation_ms AS \"Preparazione\",\n  compaction_ms AS \"Compattazioni\",\n  request_ms AS \"Richieste al modello\",\n  tool_ms AS \"Tool\",\n  send_ms AS \"Invio WhatsApp\",\n  unattributed_ms AS \"Non attribuito\",\n  send_attempts AS \"Tentativi di invio\",\n  compactions AS \"Compattazioni\",\n  model_requests AS \"Richieste\"\nFROM studio_metrics.usage_events\nWHERE $__timeFilter(received_at) AND (-1 IN ($teacher) OR teacher_id IN ($teacher)) AND turn_kind = 'agent' AND send_attempts IS NOT NULL AND total_ms IS NOT NULL\nORDER BY total_ms DESC\nLIMIT 20"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Evento"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ricevuto"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsLocal"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Messaggi in cronologia"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tentativi di invio"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Compattazioni"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Richieste"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "description": "I 20 turni dell'agente più lenti del periodo, con lo stato alla ripresa e la scomposizione per fase. L'evento identifica le righe del pannello delle richieste dei turni più lenti."
+    },
+    {
+      "id": 17,
+      "title": "Richieste e compattazioni dei turni più lenti",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pilates-metrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 73,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pilates-metrics"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT event_id AS \"Evento\", ordinal AS \"N.\", kind AS \"Tipo\", start_ms AS \"Inizio\", duration_ms AS \"Durata\", ttft_ms AS \"Primo token\",\n  input_tokens AS \"Token in ingresso\", cached_tokens AS \"Token in cache\", detail AS \"Dettaglio\", retries AS \"Ritentativi\", error_status AS \"Errore del provider\"\nFROM (\n  SELECT event_id, ordinal, received_at, teacher_id, 'richiesta ' || purpose AS kind, start_ms, duration_ms, ttft_ms, input_tokens, cached_tokens,\n    provider AS detail, retries, error_status\n  FROM studio_metrics.usage_model_requests\n  UNION ALL\n  SELECT event_id, 100 + ordinal, received_at, teacher_id, 'compattazione ' || reason, start_ms, duration_ms, NULL, tokens_before, NULL,\n    outcome, NULL, NULL\n  FROM studio_metrics.usage_compactions\n) details\nWHERE $__timeFilter(received_at) AND (-1 IN ($teacher) OR teacher_id IN ($teacher))\n  AND event_id IN (SELECT id FROM studio_metrics.usage_events WHERE $__timeFilter(received_at) AND (-1 IN ($teacher) OR teacher_id IN ($teacher)) AND turn_kind = 'agent' AND send_attempts IS NOT NULL AND total_ms IS NOT NULL ORDER BY total_ms DESC LIMIT 20)\nORDER BY event_id DESC, start_ms NULLS LAST, 2"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Evento"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "N."
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Token in ingresso"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Token in cache"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ritentativi"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Errore del provider"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "description": "Le richieste al modello e le compattazioni dei turni elencati in «Turni più lenti», in ordine di inizio (millisecondi dalla ricezione). Per le compattazioni i token sono la stima prima del riassunto e il dettaglio è l'esito."
     }
   ]
 }

@@ -21,3 +21,5 @@ Il compressore protegge la coda recente (modalità `lean`, valori predefiniti di
 `display.suppress_warning_notifications` impedisce l'invio su WhatsApp degli avvisi del motore, inclusi gli errori di compattazione; gli stati di avanzamento restano filtrati da `progress_notices: false`. Riassunti e cronologia compattata restano nel volume SQLite, inclusi nel backup, transitano verso OpenRouter per la generazione del riassunto e non compaiono nei log (`security`).
 
 Gli adattamenti usano punti interni dell'immagine fissata (wrapper del turno, `_idle_compaction`, `_preflight_request_tokens`, `_compress_context`, `_reanchor`, `_last_transcript_timestamp`) e la semantica di `threshold_tokens` e `protect_first_n`: ogni aggiornamento di Hermes richiede la ripetizione di `test:compaction`. Prove e limiti: [prove](../operations/TEC-025-prove.md).
+
+Ogni tentativo di compattazione durante un turno, alla ripresa o a soglia, è registrato con motivo, durata, token stimati ed esito per la diagnosi dei tempi di risposta (REQ-OPS-013), osservando il record di tentativo di Hermes senza cambiarne il comportamento ([usage-metrics](usage-metrics.md#diagnosi-dei-tempi-di-risposta)).

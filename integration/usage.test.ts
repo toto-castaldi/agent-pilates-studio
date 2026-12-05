@@ -10,6 +10,7 @@ import { Client } from 'pg';
 import { USAGE_EVENT_FAILED } from '../src/usage-event.js';
 import { assertGatewayLog } from './gateway-log.js';
 import { seedIdentities } from './identity-seed.js';
+import { fixedUsageEvent } from './usage-fixtures.js';
 
 type ModelObservation = { kind: 'turn' | 'summary' | 'aux'; prompt_tokens: number; completion_tokens: number; cost: number | null; reasoning: unknown; stream: boolean; tool_calls: number };
 type MetaObservation = { to: string; text: string };
@@ -19,18 +20,30 @@ type UsageEvent = {
   context_tokens: string | null; context_window: string | null; context_percent: string | null; compaction_threshold_tokens: string | null;
   compactions: number; tool_calls: number; model_requests: number; cost_usd: string | null; send_outcome: string;
   send_http_status: number | null; send_error_code: number | null;
+  whatsapp_sent_at: Date | null; delivery_ms: string | null; conversation_idle_ms: string | null; gateway_idle_ms: string | null;
+  gateway_uptime_ms: string | null; agent_reused: boolean | null; history_messages: number | null; admission_ms: number | null;
+  queue_ms: number | null; preparation_ms: number | null; compaction_ms: number | null; request_ms: number | null; tool_ms: number | null;
+  send_ms: number | null; send_attempts: number | null; unattributed_ms: number | null;
 };
+type CompactionRow = { event_id: string; ordinal: number; reason: string; start_ms: number | null; duration_ms: number; tokens_before: string | null; tokens_after: string | null; outcome: string };
+type RequestRow = { event_id: string; ordinal: number; purpose: string; start_ms: number | null; duration_ms: number; ttft_ms: number | null;
+  input_tokens: string | null; output_tokens: string | null; cached_tokens: string | null; provider: string | null; retries: number | null; error_status: number | null };
+const PHASES = ['admission_ms', 'queue_ms', 'preparation_ms', 'compaction_ms', 'request_ms', 'tool_ms', 'send_ms'] as const;
 
 const WINDOW = 200_000;
 const THRESHOLD = 80_000;
 const ALPHA = '15555550102';
 const BETA = '15555550103';
 const GAMMA = '15555550104';
+const DELTA = '15555550105';
 const STRANGER = '15555550199';
+const IDLE_SECONDS = 60;
 const COLUMNS = ['id', 'recorded_at', 'teacher_id', 'turn_kind', 'received_at', 'replied_at', 'total_ms', 'model_ms', 'model',
   'reasoning_effort', 'input_tokens', 'output_tokens', 'context_tokens', 'context_window', 'context_percent',
   'compaction_threshold_tokens', 'compactions', 'tool_calls', 'model_requests', 'cost_usd', 'send_outcome', 'send_http_status',
-  'send_error_code'];
+  'send_error_code', 'whatsapp_sent_at', 'delivery_ms', 'conversation_idle_ms', 'gateway_idle_ms', 'gateway_uptime_ms', 'agent_reused',
+  'history_messages', 'admission_ms', 'queue_ms', 'preparation_ms', 'compaction_ms', 'request_ms', 'tool_ms', 'send_ms', 'send_attempts',
+  'unattributed_ms'];
 const message = (marker: string, tokens: number) => `${marker} ${'parola sintetica '.repeat(Math.ceil((tokens * 4) / 17))}`.trim();
 const pico = (value: number) => BigInt(Math.round(value * 1e12));
 const costText = (total: bigint) => `${total / 1_000_000_000_000n}.${String(total % 1_000_000_000_000n).padStart(12, '0')}`;
@@ -49,7 +62,7 @@ test('usage events: one protected event per handled message, measured by the tru
   const override = join(directory, 'override.yaml');
   const env = {
     ...process.env, COMPOSE_ENV_FILES: '/dev/null', SECRETS_DIR: directory, POSTGRES_PORT: '0', WHATSAPP_WEBHOOK_PORT: '0',
-    PILATES_MODEL: 'openai/synthetic-usage-model', PILATES_REASONING_EFFORT: 'high', PILATES_IDLE_COMPACT_SECONDS: '3600',
+    PILATES_MODEL: 'openai/synthetic-usage-model', PILATES_REASONING_EFFORT: 'high', PILATES_IDLE_COMPACT_SECONDS: String(IDLE_SECONDS),
   };
   const compose = (...args: string[]) => execFileSync('docker', ['compose', '-p', project, '-f', 'compose.yaml', '-f', override, ...args], { env, encoding: 'utf8', stdio: 'pipe', timeout: 240_000 });
   const clients: Client[] = [];
@@ -82,20 +95,21 @@ test('usage events: one protected event per handled message, measured by the tru
     const agent = await connect('studio_agent', secrets['db-agent']);
     const broker = await connect('studio_broker', secrets['db-broker']);
     const ids = await seedIdentities({ host: address('postgres'), password: secrets['db-broker'] },
-      { first: 'Alpha', last: 'Synthetic', phone: ALPHA }, [{ first: 'Beta', last: 'Synthetic', phone: BETA }, { first: 'Gamma', last: 'Synthetic', phone: GAMMA }]);
+      { first: 'Alpha', last: 'Synthetic', phone: ALPHA }, [{ first: 'Beta', last: 'Synthetic', phone: BETA }, { first: 'Gamma', last: 'Synthetic', phone: GAMMA }, { first: 'Delta', last: 'Synthetic', phone: DELTA }]);
 
     // 1. Schema: only the allowed columns; no rewrite, deletion or truncation, also for the migrator.
     const columns = (await migrator.query("SELECT column_name FROM information_schema.columns WHERE table_schema = 'studio_private' AND table_name = 'usage_events' ORDER BY ordinal_position")).rows.map((row) => row.column_name);
     assert.deepEqual(columns, COLUMNS);
     const textColumns = (await migrator.query("SELECT column_name FROM information_schema.columns WHERE table_schema = 'studio_private' AND table_name = 'usage_events' AND data_type = 'text' ORDER BY 1")).rows.map((row) => row.column_name);
     assert.deepEqual(textColumns, ['model', 'reasoning_effort', 'send_outcome', 'turn_kind'], 'only constrained text columns');
-    const sample = { turn_kind: 'fixed', received_at: '2026-11-26T09:00:00.000Z', replied_at: '2026-11-26T09:00:00.120Z', total_ms: 120, model_ms: null, model: null,
-      reasoning_effort: null, input_tokens: null, output_tokens: null, context_tokens: null, context_window: null, context_percent: null,
-      compaction_threshold_tokens: null, compactions: 0, tool_calls: 0, model_requests: 0, cost_usd: null, send_outcome: 'sent', send_http_status: null, send_error_code: null };
+    const sample = fixedUsageEvent('2026-11-26T09:00:00.000Z', 120);
     const sampleId = (await broker.query('SELECT studio_private.record_usage_event($1, $2::jsonb) AS id', [ids[BETA], JSON.stringify(sample)])).rows[0].id;
-    for (const statement of [`UPDATE studio_private.usage_events SET total_ms = 1 WHERE id = ${sampleId}`, `DELETE FROM studio_private.usage_events WHERE id = ${sampleId}`, 'TRUNCATE studio_private.usage_events']) {
+    for (const statement of [`UPDATE studio_private.usage_events SET total_ms = 1 WHERE id = ${sampleId}`, `DELETE FROM studio_private.usage_events WHERE id = ${sampleId}`,
+      'TRUNCATE studio_private.usage_events CASCADE']) {
       await assert.rejects(migrator.query(statement), (error: { code?: string }) => error.code === '42501', statement);
     }
+    // Without CASCADE the diagnosis tables (TEC-060) already refuse it by their foreign key.
+    await assert.rejects(migrator.query('TRUNCATE studio_private.usage_events'), (error: { code?: string }) => ['0A000', '42501'].includes(error.code ?? ''));
     for (const forged of [{ ...sample, model: 'testo libero 15555550102' }, { ...sample, send_error_code: 155555501 }, { ...sample, turn_kind: 'chat' },
       { ...sample, model_requests: 1 }, { ...sample, phone: ALPHA }, { ...sample, replied_at: '2026-11-26T09:00:05.000Z' }]) {
       await assert.rejects(broker.query('SELECT studio_private.record_usage_event($1, $2::jsonb)', [ids[BETA], JSON.stringify(forged)]));
@@ -181,6 +195,27 @@ test('usage events: one protected event per handled message, measured by the tru
     const control = async (body: object) => assert.equal((await fetch(`${model}/control`, { method: 'POST', body: JSON.stringify(body) })).status, 200);
     const reject = async (to: string, mode: string) => assert.equal((await fetch(`${metaBase}/synthetic-reject`, { method: 'POST', body: JSON.stringify({ to, mode }) })).status, 204);
     const events = async () => (await migrator.query('SELECT * FROM studio_private.usage_events WHERE id <> $1 ORDER BY id', [sampleId])).rows as UsageEvent[];
+    const compactionRows = async (id: string) => (await migrator.query('SELECT * FROM studio_private.usage_compactions WHERE event_id = $1 ORDER BY ordinal', [id])).rows as CompactionRow[];
+    const requestRows = async (id: string) => (await migrator.query('SELECT * FROM studio_private.usage_model_requests WHERE event_id = $1 ORDER BY ordinal', [id])).rows as RequestRow[];
+    const stubState = async () => await (await fetch(`${model}/control`, { method: 'POST', body: '{}' })).json() as { failures: number };
+    // REQ-OPS-013: disjoint phases and the explicit remainder add up to the total.
+    const expectPhases = (event: UsageEvent) => {
+      const shape = JSON.stringify(event);
+      assert.equal(event.unattributed_ms === null, event.total_ms === null, shape);
+      if (event.total_ms !== null) {
+        assert.equal(PHASES.reduce((sum, key) => sum + (event[key] ?? 0), 0) + (event.unattributed_ms as number), event.total_ms, shape);
+      }
+      for (const key of PHASES) assert.ok(event[key] === null || event[key] >= 0, `${key} ${shape}`);
+      assert.ok((event.send_attempts as number) >= (event.send_outcome === 'none' ? 0 : 1), shape);
+      assert.ok(event.admission_ms !== null, shape);
+      if (event.turn_kind === 'agent') {
+        for (const key of ['compaction_ms', 'request_ms', 'tool_ms', 'gateway_uptime_ms'] as const) assert.notEqual(event[key], null, `${key} ${shape}`);
+      } else {
+        for (const key of ['conversation_idle_ms', 'gateway_idle_ms', 'gateway_uptime_ms', 'agent_reused', 'history_messages', 'preparation_ms', 'compaction_ms', 'request_ms', 'tool_ms'] as const) {
+          assert.equal(event[key], null, `${key} ${shape}`);
+        }
+      }
+    };
     const post = async (messages: { from: string; text: string }[]) => {
       const payload = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ id: '999', changes: [{ field: 'messages', value: {
         metadata: { phone_number_id: secrets['whatsapp-phone-number-id'] },
@@ -241,6 +276,19 @@ test('usage events: one protected event per handled message, measured by the tru
     let result = await exchange([{ from: BETA, text: 'Ciao MARK-1' }]);
     let [event] = result.events;
     assert.equal(event.turn_kind, 'agent');
+    // First turn of a new chat: agent built now, no history, delivery measured from WhatsApp's instant.
+    expectPhases(event);
+    assert.deepEqual([event.agent_reused, event.history_messages, event.conversation_idle_ms], [false, 0, null], JSON.stringify(event));
+    assert.ok(Number(event.delivery_ms) > -1000 && Number(event.delivery_ms) < 5000, String(event.delivery_ms));
+    assert.ok(Number(event.gateway_uptime_ms) > 0 && event.preparation_ms !== null && (event.request_ms as number) > 0);
+    {
+      const rows = await requestRows(event.id);
+      assert.equal(rows.length, event.model_requests);
+      const main = rows.filter((row) => row.purpose === 'main');
+      assert.ok(main.length >= 1 && main.every((row) => row.start_ms !== null && row.retries === 0 && row.error_status === null && row.cached_tokens === '0'), JSON.stringify(rows));
+      assert.equal(main.reduce((sum, row) => sum + row.duration_ms, 0), event.request_ms);
+      assert.ok(rows.some((row) => row.purpose === 'title'), JSON.stringify(rows));
+    }
     assert.equal(event.teacher_id, ids[BETA]);
     assert.equal(event.send_outcome, 'sent');
     expectTimes(event, result.started);
@@ -255,6 +303,11 @@ test('usage events: one protected event per handled message, measured by the tru
     result = await exchange([{ from: BETA, text: 'TOOLS MARK-2' }]);
     [event] = result.events;
     assert.equal(event.turn_kind, 'agent');
+    expectPhases(event);
+    // Same chat, shortly after: the cached agent, the earlier messages in history.
+    assert.equal(event.agent_reused, true);
+    assert.ok((event.history_messages as number) >= 2 && Number(event.conversation_idle_ms) < IDLE_SECONDS * 1000, JSON.stringify(event));
+    assert.ok((event.tool_ms as number) > 0);
     assert.equal(event.tool_calls, 3);
     expectModelData(event, result.requests);
 
@@ -270,6 +323,7 @@ test('usage events: one protected event per handled message, measured by the tru
     assert.equal(event.turn_kind, 'rejected_command');
     assert.equal(result.requests.length, 0);
     expectNoModel(event);
+    expectPhases(event);
     expectTimes(event, result.started);
 
     // 7. Broker replies: refusal of an unknown number, ordinary management command, guided path.
@@ -277,6 +331,9 @@ test('usage events: one protected event per handled message, measured by the tru
     [event] = result.events;
     assert.deepEqual([event.turn_kind, event.teacher_id, event.send_outcome], ['fixed', null, 'sent']);
     expectNoModel(event);
+    // A broker reply: admission and send only.
+    expectPhases(event);
+    assert.deepEqual([event.queue_ms, event.whatsapp_sent_at, event.send_attempts], [null, null, 1]);
     expectTimes(event, result.started);
     result = await exchange([{ from: BETA, text: '/anagrafica' }]);
     assert.deepEqual([result.events[0].turn_kind, result.events[0].teacher_id], ['rejected_command', ids[BETA]]);
@@ -313,6 +370,11 @@ test('usage events: one protected event per handled message, measured by the tru
       if (result.requests.some((item) => item.kind === 'summary')) {
         [compacted] = result.events;
         expectModelData(compacted, result.requests);
+        expectPhases(compacted);
+        const runs = await compactionRows(compacted.id);
+        assert.ok(runs.some((run) => run.reason === 'threshold' && run.outcome === 'committed'), JSON.stringify(runs));
+        assert.equal(runs.filter((run) => run.outcome === 'committed').length, compacted.compactions);
+        assert.equal(runs.reduce((sum, run) => sum + run.duration_ms, 0), compacted.compaction_ms);
         assert.ok(compacted.compactions >= 1);
         // The summary precedes the reply: it is model time.
         assert.ok((compacted.model_ms as number) > 0);
@@ -356,7 +418,8 @@ test('usage events: one protected event per handled message, measured by the tru
     // 12. The broker accepts one event per receipt or ticket and never a gateway kind.
     const bridge = { 'Content-Type': 'application/json', 'X-Pilates-Bridge': secrets['bridge-token'] };
     const measurement = { broker_kind: null, agent_turn: false, rejected_command: false, refused: false, received_at: Date.now(), elapsed_ms: 5,
-      requests: [], compactions: 0, context_window: null, compaction_threshold: null, send: { outcome: 'sent', http_status: null, error_code: null } };
+      requests: [], compactions: 0, context_window: null, compaction_threshold: null, send: { outcome: 'sent', http_status: null, error_code: null },
+      whatsapp_sent_at: null, resume: null, compaction_runs: [], phases: { admitted_ms: 1, started_ms: null, tools_ms: 0, send_ms: 2, send_attempts: 1 } };
     const usage = async (body: object, headers: Record<string, string> = bridge) => (await fetch(`${brokerUrl}/v1/usage`, { method: 'POST', headers, body: JSON.stringify(body) })).status;
     const before = (await events()).length;
     assert.equal(await usage({ ticket: 'f'.repeat(64), measurement }), 403);
@@ -378,17 +441,59 @@ test('usage events: one protected event per handled message, measured by the tru
     const extra = assertGatewayLog(execFileSync('docker', ['logs', gatewayId()], { encoding: 'utf8', stdio: 'pipe' }), { usageFailures: true });
     assert.equal(extra.filter((line) => line === USAGE_EVENT_FAILED).length, 1);
 
-    // 14. Events contain no phone, text or name; replies were not altered.
+    // 14. First turn after inactivity (REQ-OPS-013): resume compaction before
+    // the reply and a main request retried after a provider error.
+    for (let index = 1; index <= 4; index++) await exchange([{ from: DELTA, text: `Ciao MARK-D-${index} ${'parola sintetica '.repeat(400)}` }]);
+    await delay((IDLE_SECONDS + 5) * 1000);
+    await control({ fail_next: 2 });
+    const failuresBefore = (await stubState()).failures;
+    result = await exchange([{ from: DELTA, text: 'Ciao MARK-D-resume' }]);
+    [event] = result.events;
+    {
+      const shape = JSON.stringify(event);
+      assert.equal((await stubState()).failures - failuresBefore, 2);
+      expectModelData(event, result.requests);
+      expectPhases(event);
+      assert.ok(Number(event.conversation_idle_ms) >= IDLE_SECONDS * 1000, shape);
+      assert.ok(Number(event.gateway_idle_ms) >= IDLE_SECONDS * 1000, shape);
+      assert.ok((event.history_messages as number) >= 8 && event.agent_reused === true, shape);
+      const runs = await compactionRows(event.id);
+      assert.equal(runs[0]?.reason, 'resume', JSON.stringify(runs));
+      assert.equal(runs[0].outcome, 'committed');
+      assert.ok(Number(runs[0].tokens_before) > Number(runs[0].tokens_after) && runs[0].duration_ms > 0 && runs[0].start_ms !== null, JSON.stringify(runs));
+      assert.equal(event.compactions, runs.filter((run) => run.outcome === 'committed').length);
+      assert.equal(event.compaction_ms, runs.reduce((sum, run) => sum + run.duration_ms, 0));
+      const rows = await requestRows(event.id);
+      assert.deepEqual(rows.map((row) => row.purpose), result.requests.map((item) => item.kind === 'turn' ? 'main' : item.kind === 'summary' ? 'compression' : 'title'), JSON.stringify(rows));
+      const summary = rows.find((row) => row.purpose === 'compression') as RequestRow;
+      const [main] = rows.filter((row) => row.purpose === 'main');
+      // The summary runs inside the resume compaction, before the reply's request.
+      assert.ok((summary.start_ms as number) >= (runs[0].start_ms as number) && (summary.start_ms as number) <= (main.start_ms as number), JSON.stringify(rows));
+      assert.deepEqual([main.retries, main.error_status, main.provider], [2, 503, 'Stub Labs'], JSON.stringify(main));
+      // Hermes re-issues a failed stream at once without streaming, then retries
+      // after Retry-After (1 s): attempts and wait are inside the request's duration.
+      assert.ok(main.duration_ms >= 1000 && (event.request_ms as number) >= main.duration_ms, JSON.stringify(main));
+      assert.ok(main.ttft_ms === null || main.ttft_ms <= main.duration_ms, JSON.stringify(main));
+      assert.ok((event.preparation_ms as number) >= 0 && (event.queue_ms as number) >= 0, shape);
+    }
+    // Every event of the run keeps the identity of phases and remainder.
+    for (const item of await events()) expectPhases(item);
+
+    // 15. Events contain no phone, text or name; replies were not altered.
     const all = await events();
-    const serialized = JSON.stringify(all);
+    const children = [...(await migrator.query('SELECT * FROM studio_private.usage_compactions')).rows, ...(await migrator.query('SELECT * FROM studio_private.usage_model_requests')).rows];
+    assert.ok(children.length > 0);
+    const serialized = JSON.stringify([...all, ...children]);
     for (const forbidden of [ALPHA, BETA, GAMMA, STRANGER, 'MARK-', 'Synthetic', 'WhatsAppProfile', 'Risposta', 'wamid']) assert.ok(!serialized.includes(forbidden), forbidden);
     for (const item of await metaObservations()) assert.ok(!item.text.includes('usage'), 'collection changed a reply');
 
-    // 15. Events persist across restart and recreation of gateway and broker.
+    // 16. Events persist across restart and recreation of gateway and broker.
     const count = all.length;
     compose('restart', 'hermes', 'author-broker');
     compose('up', '-d', '--no-deps', '--force-recreate', '--wait', '--wait-timeout', '150', 'author-broker', 'hermes');
     assert.equal((await events()).length, count);
+    const childCount = Number((await migrator.query('SELECT (SELECT count(*) FROM studio_private.usage_compactions) + (SELECT count(*) FROM studio_private.usage_model_requests) AS n')).rows[0].n);
+    assert.equal(childCount, children.length);
   } finally {
     for (const client of clients) await client.end().catch(() => undefined);
     try { compose('down', '--volumes', '--remove-orphans'); } catch { /* best effort */ }

@@ -14,7 +14,7 @@ MODEL = 'openai/synthetic-usage-model'
 SERVED = 'openai/synthetic-usage-served'
 WINDOW = 200_000
 COST = {'turn': 0.000125, 'summary': 0.0005, 'aux': 0.000003}
-state = {'omit_cost': False, 'delay': 0}
+state = {'omit_cost': False, 'delay': 0, 'fail_next': 0, 'failures': 0}
 observations = []
 
 
@@ -63,6 +63,12 @@ async def chat(request):
         await asyncio.sleep(4)
     if state['delay']:
         await asyncio.sleep(state['delay'])
+    if kind == 'turn' and not after_tool and state['fail_next'] > 0:
+        # A transient provider error, retried by Hermes after Retry-After.
+        state['fail_next'] -= 1
+        state['failures'] += 1
+        return web.json_response({'error': {'code': 503, 'message': 'synthetic overload'}}, status=503,
+                                 headers={'Retry-After': '1'})
     if request.transport is None or request.transport.is_closing():
         # Abandoned by Hermes (interrupted turn): no response, nothing to account.
         return web.Response(status=499)
@@ -95,7 +101,7 @@ async def chat(request):
         'cost': usage.get('cost'), 'reasoning': body.get('reasoning'), 'stream': bool(body.get('stream')),
         'tool_calls': len(message.get('tool_calls') or []),
     })
-    base = {'id': f'gen-synthetic-{len(observations)}', 'provider': 'Synthetic', 'object': 'chat.completion',
+    base = {'id': f'gen-synthetic-{len(observations)}', 'provider': 'Stub Labs', 'object': 'chat.completion',
             'created': 1, 'model': SERVED, 'choices': [{'index': 0, 'message': message, 'finish_reason': finish}],
             'usage': usage}
     if not body.get('stream'):
@@ -105,7 +111,7 @@ async def chat(request):
     delta = dict(message)
     if delta.get('tool_calls'):
         delta['tool_calls'] = [{**call, 'index': i} for i, call in enumerate(delta['tool_calls'])]
-    chunk = {'id': base['id'], 'provider': 'Synthetic', 'object': 'chat.completion.chunk', 'created': 1, 'model': SERVED,
+    chunk = {'id': base['id'], 'provider': 'Stub Labs', 'object': 'chat.completion.chunk', 'created': 1, 'model': SERVED,
              'choices': [{'index': 0, 'delta': delta, 'finish_reason': None}]}
     await response.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
     chunk['choices'] = [{'index': 0, 'delta': {}, 'finish_reason': finish}]
