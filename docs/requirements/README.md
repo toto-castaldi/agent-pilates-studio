@@ -34,6 +34,7 @@ Gli utilizzatori registrano, consultano e aggiornano via WhatsApp le abitudini s
 
 - Diagnosi dei tempi di risposta per ogni turno dell'agente: consegna, stato alla ripresa, fasi del turno, compattazioni e richieste al modello, registrati con le metriche d'uso e consultabili nella dashboard (REQ-OPS-013).
 - Accesso diretto alla dashboard Grafana di produzione dalla rete Tailscale dell'operatore, oltre al tunnel SSH (REQ-OPS-012).
+- Riduzione del costo dei turni dell'agente rendendo riutilizzabile la cache del prompt del modello, senza cambiare i comportamenti richiesti (REQ-AGENT-002, REQ-OPS-011).
 - Ricerca, con prove conversazionali reali su dati sintetici, di un modello e livello di thinking più economici con qualità sufficiente (SPIKE-005; REQ-AGENT-002, REQ-NFR-006).
 - Le capacità delle versioni precedenti restano disponibili e i loro requisiti restano vincolanti.
 
