@@ -58,6 +58,7 @@ try {
 const runId = randomBytes(4).toString('hex');
 const runTotals = { scenarios: 0, ok: 0, turns: 0, cost: 0, requests: 0, unreported: 0 };
 let budgetStopped = false;
+let creditStopped = false;
 let interrupted = false;
 process.on('SIGINT', () => { interrupted = true; });
 process.on('SIGTERM', () => { interrupted = true; });
@@ -194,6 +195,8 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
         delete responseHeaders['transfer-encoding'];
         outgoing.writeHead(response.statusCode || 502, responseHeaders);
         if (completion && (response.statusCode || 502) >= 400) httpErrors.push(response.statusCode || 502);
+        // The account has no credit left: stop instead of recording false failures.
+        if (completion && response.statusCode === 402) { creditStopped = true; interrupted = true; }
         if ((response.statusCode || 502) >= 400) account(null, false);
         else if (completion) {
           const reader = new CompletionUsageReader(/event-stream/.test(response.headers['content-type'] ?? ''));
@@ -669,7 +672,7 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
     // Requests cut off by the teardown stay without a reported cost.
     totals.unreported += inFlight;
     totals.requests += inFlight;
-    if (outcome !== 'ok' && (interrupted || budgetStopped)) outcome = budgetStopped ? 'budget' : 'interrupted';
+    if (outcome !== 'ok' && (interrupted || budgetStopped)) outcome = budgetStopped ? 'budget' : creditStopped ? 'credit' : 'interrupted';
     runTotals.scenarios++;
     if (outcome === 'ok') runTotals.ok++;
     runTotals.turns += turnsRun;
@@ -692,6 +695,7 @@ if (budgetStopped) {
   failed = true;
   console.error('Budget raggiunto: prova fermata.');
 }
+if (creditStopped) console.error('Credito OpenRouter insufficiente (HTTP 402): prova fermata.');
 if (interrupted) {
   failed = true;
   console.error('Prova interrotta.');
