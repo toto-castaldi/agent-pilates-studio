@@ -6,7 +6,8 @@
   "module": "MOD-001",
   "type": "Spike",
   "priority": "P1",
-  "status": "Todo",
+  "status": "In Progress",
+  "branch": "spike/SPIKE-005-modello-thinking-economici",
   "dependencies": [],
   "requirements": [
     "REQ-AGENT-002",
