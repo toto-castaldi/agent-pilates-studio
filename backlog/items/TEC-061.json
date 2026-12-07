@@ -30,7 +30,8 @@
     "Design usage-metrics, production e security, procedura TEC-035, esempio di prod.env e README sono aggiornati; test di unità della validazione della nuova chiave e test:grafana o una prova Compose dimostrano il binding con un indirizzo sintetico."
   ],
   "remarks": [
-    "Cambio di scope della v0.6.0 concordato il 2026-12-05: porta 13100, bind sull'IP Tailscale, priorità P2."
+    "Cambio di scope della v0.6.0 concordato il 2026-12-05: porta 13100, bind sull'IP Tailscale, priorità P2.",
+    "Controlli manuali del 2026-12-07 (docs/operations/TEC-061-prove.md): ritorno indietro superato; riavvio reale NON eseguito e NON superato, rimandato al primo riavvio in presenza con la deroga di AGENTS.md §8; accesso e porte parziale: mancano la dashboard con admin e i 404 sull'hostname pubblico."
   ],
   "outcome": "Grafana di produzione pubblicato anche sull'indirizzo Tailscale: chiave facoltativa GRAFANA_TAILSCALE_ADDRESS di prod.env (100.64.0.0/10), file compose.tailscale.yaml nell'immagine ops, controllo preventivo che l'indirizzo esista sul server, rifiuto in start:local. Gate, test:local, hot-backup e reboot.test (indirizzo sintetico in Docker-in-Docker: solo loopback e Tailscale in ascolto) superati. Se al riavvio manca l'indirizzo, il solo Grafana resta fermo e scollegato dalla rete: ripristino manuale documentato in TEC-035. Prove reali su jarvis affidate ai controlli manuali dell'utente.",
   "manual_checks": [

@@ -288,7 +288,7 @@ docker start agent-pilates-prod-grafana-1
 docker port agent-pilates-prod-grafana-1   # loopback e indirizzo Tailscale
 ```
 
-Il primo comando è necessario: dopo l'avvio fallito Docker scollega il container dalla rete Compose, e il solo `docker start` lo riporterebbe `healthy` ma senza rete né porte. Se è già stato avviato così, prima fermarlo con `docker stop agent-pilates-prod-grafana-1`. Non servono `update` né altri riavvii, e non si aggiungono automatismi sul server.
+Il primo comando è necessario: dopo l'avvio fallito Docker scollega il container dalla rete Compose, e il solo `docker start` lo riporterebbe `healthy` ma senza rete né porte. Se è già stato avviato così, prima fermarlo con `docker stop agent-pilates-prod-grafana-1`. Il comportamento è verificato in Docker-in-Docker, non ancora con un riavvio reale di `jarvis` ([esiti](TEC-061-prove.md#esiti-del-2026-12-07)): al primo riavvio in presenza con l'indirizzo configurato seguire il passo 3 di quel documento e registrarvi l'esito. Non servono `update` né altri riavvii, e non si aggiungono automatismi sul server.
 
 ### Ripristino manuale per le release precedenti
 

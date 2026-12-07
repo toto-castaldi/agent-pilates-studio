@@ -10,6 +10,16 @@
 
 Le immagini con TEC-061 esistono solo dopo il merge: qui si ricrea **soltanto il container Grafana** della release in esercizio, aggiungendo il file Compose del branch. Gateway, broker e PostgreSQL non vengono toccati e il backup pianificato continua a funzionare. **Non modificare `prod.env` e non eseguire `update` durante la prova**: la release in esercizio rifiuta la nuova chiave. Non riportare indirizzi o nomi reali nei risultati.
 
+### Esiti del 2026-12-07
+
+Decisioni dell'utente; verifiche via SSH eseguite dall'orchestratore su sua autorizzazione.
+
+| Controllo | Esito |
+| --- | --- |
+| Accesso e porte (passi 1-2) | **Parziale, in attesa.** Verificato: porte pubblicate e socket solo su loopback e indirizzo Tailscale; il nome MagicDNS dal portatile risponde 200 e l'utente vede Grafana; da anonimo la dashboard rimanda al login e l'API risponde 401; ricreato il solo container Grafana; IP LAN rifiutato, provato da `jarvis` stesso (dal portatile, su un'altra rete, timeout). Mancano: dashboard visibile con `admin`; 404 di `/login` e `/api/health` sull'hostname pubblico. |
+| Riavvio (passo 3) | **Non eseguito e non superato.** `jarvis` si avvia con una chiavetta e l'utente è remoto. Rimandato al primo riavvio in presenza con la deroga di `AGENTS.md` §8, che accetta per ora la prova in Docker-in-Docker. Rischio residuo: il solo Grafana può restare fermo fino al ripristino manuale. |
+| Ritorno indietro (passo 4) | **Superato.** Ricreato il solo Grafana: porte e socket solo su `127.0.0.1:13100`, health 200, connessione da Tailscale rifiutata; ID di PostgreSQL, broker e gateway invariati; file temporaneo rimosso. |
+
 ### 1. Preparazione
 
 Dal portatile, nel clone con il branch `task/TEC-061-grafana-tailscale`:
