@@ -53,7 +53,43 @@ Modello `openai/gpt-6.2-sol`, thinking `medium` (inviato, rilevato nelle richies
 
 ### Fallimenti
 
-Non risolti né indagati oltre; senza confronto sul codice precedente (rinuncia decisa dall'utente) non si può dire se dipendano dalla modifica. Il riferimento sull'intero catalogo è di SPIKE-005.
+Non risolti né indagati oltre; il confronto limitato con la vecchia posizione è nella [prova di controllo](#prova-di-controllo). Il riferimento sull'intero catalogo è di SPIKE-005.
 
 - Falliti due volte nello stesso turno, sempre con database conforme e storico conservato, per il solo controllo lessicale della risposta: `indicazione-correzione-annullamento` (turno 6, manca la formula attesa per un'indicazione già annullata; stesso turno già fallito in [TEC-046](TEC-046-prove.md)), `assenza-anticipata-ambigua-non-attesa` (turno 5, manca la domanda), `presenze-nomi-duplicato-futuro` (turno 5, manca la segnalazione di cliente non atteso).
 - Falliti una volta: `sostituzione-singola` (turno 1, **indicazione non registrata**), `sostituzione-non-attesa-ambigua` (turno 1, manca la domanda) e `indicazione-nome-chiarimento` (turno 1, mancano le alternative attese). La riuscita della ripetizione non dimostra la stabilità.
+
+## Prova di controllo
+
+Eseguita il 2026-12-07 su richiesta dell'utente, con tetto aggiuntivo di 1,50 USD (impostato a 1,45): i sei scenari falliti alla prima esecuzione, fino a tre volte per variante, alternando le varianti. Stessi modello, thinking, harness, catalogo e controlli; le due copie temporanee differivano solo nella gestione di data e ora.
+
+- **Vecchia:** data e ora in fondo al messaggio di sistema, come prima di TEC-062, ma ferme all'avvio del gateway dello scenario perché la cache funzioni.
+- **Nuova:** codice del branch.
+
+«Testo» è il controllo lessicale della risposta fallito con database conforme; «database» è lo stato del database difforme. Gli esiti sono in ordine di esecuzione; il totale riusciti esclude l'esecuzione fermata dal tetto, costo e cache la includono.
+
+| Scenario | Variante | Esiti | Riusciti | USD | Token dalla cache |
+| --- | --- | --- | --- | --- | --- |
+| `sostituzione-singola` | vecchia | OK; OK; OK | 3/3 | 0.1142 | 84.4% |
+| `sostituzione-singola` | nuova | OK; OK; OK | 3/3 | 0.0947 | 95.7% |
+| `assenza-anticipata-ambigua-non-attesa` | vecchia | OK; T5 testo; T5 testo | 1/3 | 0.1585 | 90.9% |
+| `assenza-anticipata-ambigua-non-attesa` | nuova | T6 database; T5 testo; T5 testo | 0/3 | 0.0876 | 97.1% |
+| `sostituzione-non-attesa-ambigua` | vecchia | T1 testo; OK; T1 testo | 1/3 | 0.0875 | 77.9% |
+| `sostituzione-non-attesa-ambigua` | nuova | T1 testo; OK; OK | 2/3 | 0.0488 | 96.6% |
+| `indicazione-nome-chiarimento` | vecchia | T1 testo; T1 testo; T1 testo | 0/3 | 0.0759 | 61.8% |
+| `indicazione-nome-chiarimento` | nuova | T1 testo; T1 testo; OK | 1/3 | 0.0431 | 95.6% |
+| `indicazione-correzione-annullamento` | vecchia | T2 testo; T6 testo; OK | 1/3 | 0.2435 | 94.2% |
+| `indicazione-correzione-annullamento` | nuova | T6 testo; T6 testo; fermata dal tetto (T5), non valida | 0/2 | 0.1937 | 97.1% |
+| `presenze-nomi-duplicato-futuro` | vecchia | T5 testo; T5 testo | 0/2 | 0.1651 | 94.2% |
+| `presenze-nomi-duplicato-futuro` | nuova | T5 testo; T5 testo | 0/2 | 0.1382 | 96.8% |
+| **Totale** | vecchia | | 6/17 | 0.8447 | 90.4% |
+| **Totale** | nuova | | 6/16 | 0.6062 | 96.7% |
+
+Il tetto ha fermato la prova alla 34ª delle 36 esecuzioni previste: mancano la terza di `presenze-nomi-duplicato-futuro` per entrambe le varianti e un esito valido della terza di `indicazione-correzione-annullamento` nuova.
+
+- **La nuova posizione non fallisce di più nel complesso:** 10 fallimenti su 16 contro 11 su 17. Tutti e cinque gli scenari con fallimenti falliscono almeno una volta anche con la vecchia.
+- **L'unico errore di database è con la nuova:** `assenza-anticipata-ambigua-non-attesa` T6, dopo la conferma dell'utilizzatore l'assenza non è registrata e la risposta contiene un'altra domanda. Ciascuna variante ha raggiunto quel turno una sola volta (la vecchia l'ha superato): non basta per attribuirlo alla posizione né per escluderlo.
+- L'indicazione non registrata di `sostituzione-singola` non si è ripresentata in tre esecuzioni per variante; la causa resta ignota.
+
+Limiti: campione piccolo e scelto tra gli scenari già falliti con la nuova posizione; una parte dei turni non è raggiunta perché lo scenario si ferma al primo errore; l'ora ferma della vecchia variante non riproduce del tutto il comportamento precedente; il testo è verificato solo con indicatori lessicali. I fallimenti non sono risolti e l'equivalenza delle due posizioni non è dimostrata.
+
+Costo riportato da OpenRouter: 1.4509 USD, nessuna richiesta senza costo. Nello stesso intervallo il consumo registrato sulla chiave è salito di circa 2,4 USD e il saldo dell'account è sceso da 43,57 a 39,80: entrambi oltre il costo delle prove, per una parte non attribuita. Il consumo della chiave è salito leggermente anche a prove finite.
