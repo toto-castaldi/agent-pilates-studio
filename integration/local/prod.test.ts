@@ -94,6 +94,17 @@ test('production requires one canonical manager number and refuses the former id
     assert.notEqual(upgrade.status, 0);
     assert.match(upgrade.stderr, /No installed release/);
     assert.doesNotMatch(upgrade.stdout + upgrade.stderr, /5555550/);
+    // The Tailscale address is validated before Docker and never printed (TEC-061).
+    for (const value of ['', '0.0.0.0', '192.168.1.10', '100.128.0.1', '100.64.0.10:80', 'synthetic-private-host']) {
+      await writeFile(join(root, 'prod.env'), `${settings}GRAFANA_TAILSCALE_ADDRESS=${value}\n`, { mode: 0o600 });
+      const result = invoke(['update', commit]);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /GRAFANA_TAILSCALE_ADDRESS must be an IPv4 address of the Tailscale network/);
+      if (value) assert.ok(!(result.stdout + result.stderr).includes(value));
+    }
+    await writeFile(join(root, 'prod.env'), `${settings}GRAFANA_TAILSCALE_ADDRESS=100.64.0.10\n`, { mode: 0o600 });
+    assert.match(invoke(['update', commit]).stderr, /No installed release/);
+    await writeFile(join(root, 'prod.env'), settings, { mode: 0o600 });
     const missingNext = invoke(['manager-transfer']);
     assert.notEqual(missingNext.status, 0);
     assert.match(missingNext.stderr, /manager-next-phone file is required/);
@@ -104,6 +115,59 @@ test('production requires one canonical manager number and refuses the former id
     assert.match(insecureNext.stderr, /manager-next-phone has insecure permissions/);
     assert.doesNotMatch(insecureNext.stdout + insecureNext.stderr, /5555550/);
     await rm(join(root, 'secrets/manager-next-phone'));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('the Tailscale address adds its Compose file only when configured and present on the server', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'pilates-prod-tailscale-'));
+  const bin = join(directory, 'bin');
+  const root = join(directory, 'production');
+  const calls = join(directory, 'calls');
+  await mkdir(bin);
+  await mkdir(root);
+  // Pulls and the host address listing succeed; the first mutating command fails.
+  await writeFile(join(bin, 'docker'), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$FAKE_CALLS"
+case "$*" in
+  version*) echo 29.0.0 ;;
+  *' pull '*|pull*) ;;
+  'run --rm --network host --entrypoint ip '*) echo '2: tailscale0    inet '"$FAKE_ADDRESS"'/32 scope global tailscale0' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+  const invoke = async (command: string, address: string, inherited = '') => {
+    await writeFile(calls, '');
+    const result = spawnSync('bash', ['scripts/prod.sh', command, ...(command === 'init' ? [] : [commit])], {
+      env: { ...process.env, PILATES_RELEASE: commit, PILATES_HOME: root, PATH: `${bin}:${process.env.PATH}`, FAKE_CALLS: calls, FAKE_ADDRESS: address, GRAFANA_TAILSCALE_ADDRESS: inherited }, encoding: 'utf8',
+    });
+    return { result, log: await readFile(calls, 'utf8') };
+  };
+  try {
+    assert.equal((await invoke('init', '')).result.status, 0);
+    for (const name of ['openrouter-key', 'whatsapp-access-token', 'whatsapp-app-secret', 'whatsapp-verify-token', 'whatsapp-phone-number-id', 'grafana-admin-password']) {
+      await writeFile(join(root, 'secrets', name), 'synthetic-value-of-test\n', { mode: 0o600 });
+    }
+    await writeFile(join(root, 'secrets/whatsapp-manager-phone'), '+15555550102\n', { mode: 0o600 });
+    await writeFile(join(root, 'state/release'), `${commit}\n`);
+    const settings = await readFile(join(root, 'prod.env'), 'utf8');
+    // Without the key, not even an inherited variable publishes beyond loopback.
+    const plain = await invoke('update', '100.64.0.10', '100.64.0.10');
+    assert.doesNotMatch(plain.log, /compose\.tailscale\.yaml|--entrypoint ip/);
+    assert.match(plain.log, /compose\.yaml .* kill -s SIGKILL hermes/);
+    await writeFile(join(root, 'prod.env'), `${settings}GRAFANA_TAILSCALE_ADDRESS=100.64.0.10\n`, { mode: 0o600 });
+    // Absent from the server (also as a prefix of another one): nothing is stopped.
+    for (const address of ['100.64.0.11', '100.64.0.101', '1100.64.0.10']) {
+      const absent = await invoke('update', address);
+      assert.notEqual(absent.result.status, 0);
+      assert.match(absent.result.stderr, /not an address of this server/);
+      assert.doesNotMatch(absent.log, / kill | stop /);
+      assert.doesNotMatch(absent.result.stdout + absent.result.stderr, /100\.64/);
+    }
+    const present = await invoke('update', '100.64.0.10');
+    assert.match(present.log, new RegExp(`--entrypoint ip \\S+/ops:${commit} -4 -o addr show`));
+    assert.match(present.log, /-f \S+\/compose\.yaml -f \S+\/compose\.tailscale\.yaml -p agent-pilates-prod kill -s SIGKILL hermes/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

@@ -9,7 +9,7 @@ I dati esistono solo per i messaggi ricevuti dopo l'aggiornamento alla release c
 Dal portatile, con il tunnel SSH della [procedura di produzione](TEC-035-produzione.md#dashboard-delle-metriche-duso):
 
 ```bash
-ssh -N -L 13100:127.0.0.1:13100 jarvis
+ssh -N -L 13100:127.0.0.1:13100 jarvis   # non serve con l'accesso Tailscale di TEC-035
 ```
 
 Aprire `http://127.0.0.1:13100`, accedere come `admin` e scorrere la dashboard «Metriche d'uso dell'agente» fino ai pannelli della diagnosi. In alto:

@@ -6,7 +6,7 @@
   "module": "MOD-001",
   "type": "Task",
   "priority": "P2",
-  "status": "In Progress",
+  "status": "Done",
   "branch": "task/TEC-061-grafana-tailscale",
   "dependencies": [],
   "requirements": [
@@ -31,5 +31,13 @@
   ],
   "remarks": [
     "Cambio di scope della v0.6.0 concordato il 2026-12-05: porta 13100, bind sull'IP Tailscale, priorità P2."
-  ]
+  ],
+  "outcome": "Grafana di produzione pubblicato anche sull'indirizzo Tailscale: chiave facoltativa GRAFANA_TAILSCALE_ADDRESS di prod.env (100.64.0.0/10), file compose.tailscale.yaml nell'immagine ops, controllo preventivo che l'indirizzo esista sul server, rifiuto in start:local. Gate, test:local, hot-backup e reboot.test (indirizzo sintetico in Docker-in-Docker: solo loopback e Tailscale in ascolto) superati. Se al riavvio manca l'indirizzo, il solo Grafana resta fermo e scollegato dalla rete: ripristino manuale documentato in TEC-035. Prove reali su jarvis affidate ai controlli manuali dell'utente.",
+  "manual_checks": [
+    "Accesso e porte: seguire i passi 1-2 di docs/operations/TEC-061-prove.md su jarvis; dal portatile il nome MagicDNS e l'indirizzo Tailscale sulla porta 13100 mostrano il login e admin vede la dashboard; docker port e ss mostrano solo loopback e Tailscale; IP LAN rifiutato, hostname pubblico 404",
+    "Riavvio di jarvis: passo 3 di docs/operations/TEC-061-prove.md; PostgreSQL, broker e gateway tornano healthy; Grafana riparte da solo oppure con il ripristino manuale indicato; riferire quale dei due",
+    "Ritorno indietro: passo 4 di docs/operations/TEC-061-prove.md; docker port mostra di nuovo solo 127.0.0.1:13100"
+  ],
+  "changelog": "Added: La dashboard Grafana di produzione si apre dalla rete Tailscale, senza tunnel SSH",
+  "closed_at": "2026-12-07"
 }

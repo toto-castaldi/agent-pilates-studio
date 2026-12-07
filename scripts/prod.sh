@@ -13,6 +13,8 @@ validate_project "$PROJECT"
 
 readonly INTERNAL_SECRETS=(db-admin db-migrator db-agent db-broker db-grafana bridge-token)
 readonly EXTERNAL_SECRETS=(openrouter-key whatsapp-access-token whatsapp-app-secret whatsapp-verify-token whatsapp-manager-phone whatsapp-phone-number-id grafana-admin-password)
+# Tailscale IPv4 range, 100.64.0.0/10: the only non-loopback address Grafana may use.
+readonly TAILSCALE_IPV4='^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])(\.(0|[1-9][0-9]?|1[0-9][0-9]|2[0-4][0-9]|25[0-5])){2}$'
 # Former identity sources (ADR-003): they authorize nobody and must be removed.
 readonly OBSOLETE_SECRETS=(whatsapp-allowed-users whatsapp-home-channel whatsapp-teacher-links)
 
@@ -43,17 +45,22 @@ require_docker() {
 load_settings() {
   local file="$ROOT_DIR/prod.env" line key value
   [[ -f $file && ! -L $file ]] || fail 'Configuration is missing: run init.'
+  # Only prod.env may publish Grafana beyond loopback, never an inherited variable.
+  unset GRAFANA_TAILSCALE_ADDRESS
   while IFS= read -r line || [[ -n $line ]]; do
     [[ -z $line || $line == \#* ]] && continue
     key=${line%%=*}; value=${line#*=}
     case $key in
-      POSTGRES_PORT|WHATSAPP_WEBHOOK_PORT|GRAFANA_PORT|WHATSAPP_WEBHOOK_PATH|PILATES_MODEL|PILATES_IDLE_COMPACT_SECONDS|PILATES_REASONING_EFFORT) export "$key=$value" ;;
+      POSTGRES_PORT|WHATSAPP_WEBHOOK_PORT|GRAFANA_PORT|GRAFANA_TAILSCALE_ADDRESS|WHATSAPP_WEBHOOK_PATH|PILATES_MODEL|PILATES_IDLE_COMPACT_SECONDS|PILATES_REASONING_EFFORT) export "$key=$value" ;;
       *) fail 'Unsupported key in prod.env: credentials belong in the secrets directory.' ;;
     esac
   done < "$file"
   # Installations before US-020 have no Grafana port: it defaults to 13100.
   export GRAFANA_PORT=${GRAFANA_PORT:-13100}
   [[ ${POSTGRES_PORT:-} =~ ^[0-9]+$ && ${WHATSAPP_WEBHOOK_PORT:-} =~ ^[0-9]+$ && $GRAFANA_PORT =~ ^[0-9]+$ ]] || fail 'Ports are not configured.'
+  if [[ -v GRAFANA_TAILSCALE_ADDRESS && ! $GRAFANA_TAILSCALE_ADDRESS =~ $TAILSCALE_IPV4 ]]; then
+    fail 'GRAFANA_TAILSCALE_ADDRESS must be an IPv4 address of the Tailscale network (100.64.0.0/10): remove the key to keep Grafana on loopback only.'
+  fi
   # Same levels as scripts/compaction-policy.mjs; absent means the Compose default (medium).
   if [[ -v PILATES_REASONING_EFFORT && ! $PILATES_REASONING_EFFORT =~ ^(none|minimal|low|medium|high|xhigh|max|ultra)$ ]]; then
     fail 'PILATES_REASONING_EFFORT must be one of: none, minimal, low, medium, high, xhigh, max, ultra.'
@@ -109,6 +116,17 @@ pull_images() {
   step 'Pulling images'
   quiet compose --profile tools pull postgres db-bootstrap author-broker hermes grafana || fail 'Image pull failed.'
   quiet docker pull "$MIGRATOR_IMAGE" || fail 'Image pull failed.'
+}
+
+# An address missing from the server would fail the Grafana start, the last step,
+# and so stop gateway and broker: refuse it while the services are untouched.
+check_tailscale_address() {
+  [[ -n ${GRAFANA_TAILSCALE_ADDRESS:-} ]] || return 0
+  local addresses
+  addresses=$(docker run --rm --network host --entrypoint ip "$REGISTRY/ops:$PILATES_RELEASE" -4 -o addr show 2>/dev/null) \
+    || fail 'Could not read the server addresses.'
+  grep -Fq " $GRAFANA_TAILSCALE_ADDRESS/" <<<"$addresses" \
+    || fail 'GRAFANA_TAILSCALE_ADDRESS is not an address of this server: start Tailscale or fix prod.env.'
 }
 
 stop_writers() {
@@ -192,7 +210,7 @@ case $command in
     mkdir -p "$ROOT_DIR/secrets" "$ROOT_DIR/backups" "$ROOT_DIR/state"
     chmod 700 "$ROOT_DIR" "$ROOT_DIR/secrets" "$ROOT_DIR/backups" "$ROOT_DIR/state"
     if [[ ! -e $ROOT_DIR/prod.env ]]; then
-      printf 'POSTGRES_PORT=55433\nWHATSAPP_WEBHOOK_PORT=18190\nGRAFANA_PORT=13100\nWHATSAPP_WEBHOOK_PATH=/whatsapp/webhook\n' > "$ROOT_DIR/prod.env"
+      printf 'POSTGRES_PORT=55433\nWHATSAPP_WEBHOOK_PORT=18190\nGRAFANA_PORT=13100\nWHATSAPP_WEBHOOK_PATH=/whatsapp/webhook\n# Optional: Tailscale IPv4 address of this server, to open Grafana without SSH.\n# GRAFANA_TAILSCALE_ADDRESS=100.64.0.10\n' > "$ROOT_DIR/prod.env"
     fi
     for name in "${INTERNAL_SECRETS[@]}"; do
       [[ -e $ROOT_DIR/secrets/$name ]] || openssl rand -hex 32 > "$ROOT_DIR/secrets/$name"
@@ -205,6 +223,7 @@ case $command in
     load_settings; use_release "$2"; check_secrets
     [[ -z $(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT") ]] || fail 'The project already has volumes: use update.'
     pull_images
+    check_tailscale_address
     active=1
     start_stack
     record_release "$2"
@@ -216,6 +235,7 @@ case $command in
     [[ -f $ROOT_DIR/state/release ]] || fail 'No installed release: use install.'
     previous=$(<"$ROOT_DIR/state/release")
     pull_images
+    check_tailscale_address
     active=1
     step 'Stopping gateway and broker'
     stop_writers
@@ -256,6 +276,7 @@ case $command in
   rollback)
     load_settings; use_release "$3"; check_secrets
     pull_images
+    check_tailscale_address
     target="${PROJECT}-r$(date -u +%Y%m%d%H%M%S)"
     active=1
     step 'Stopping the current stack; its volumes are kept'

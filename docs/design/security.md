@@ -31,4 +31,4 @@ Le skill sono testo statico versionato senza dati personali; dopo `skill_view` r
 
 ## Accesso
 
-L'accesso al database è limitato con ruoli distinti (`invariants`), compreso il ruolo di sola lettura di Grafana limitato alle viste `studio_metrics` (`usage-metrics`); l'integrazione WhatsApp autentica le richieste e ammette solo le identità complete e abilitate nel database (`webhook-trust`, `identity`).
+L'accesso al database è limitato con ruoli distinti (`invariants`), compreso il ruolo di sola lettura di Grafana limitato alle viste `studio_metrics` (`usage-metrics`); Grafana è pubblicato solo su loopback e, in produzione, sull'eventuale indirizzo Tailscale validato di `prod.env`, sempre con l'accesso `admin`: chi è nella tailnet e può raggiungere il server secondo le regole Tailscale vede la pagina di login. L'indirizzo e il nome reali della tailnet non sono nel repository; l'integrazione WhatsApp autentica le richieste e ammette solo le identità complete e abilitate nel database (`webhook-trust`, `identity`).

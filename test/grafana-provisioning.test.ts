@@ -117,3 +117,21 @@ test('Grafana is published on loopback only, without a volume, with its private 
     assert.ok(!other.secrets?.some((secret) => secret.includes('grafana')), name);
   }
 });
+
+test('production may add only a Tailscale IPv4 address to the Grafana port', () => {
+  // The additional Compose file changes nothing but that one port.
+  const added = parse(grafana.composeTailscale) as { services: { grafana: { ports: string[] } } };
+  const port = added.services.grafana.ports[0];
+  assert.match(port, /^\$\{GRAFANA_TAILSCALE_ADDRESS:\?\}:\$\{GRAFANA_PORT:-13000\}:3000$/);
+  assert.deepEqual(added, { services: { grafana: { ports: [port] } } });
+  assert.ok(!grafana.compose.includes('GRAFANA_TAILSCALE_ADDRESS'), 'development never reads the key');
+  // The expression prod.sh applies to prod.env, valid both in Bash and here.
+  const source = /^readonly TAILSCALE_IPV4='(.+)'$/m.exec(grafana.prod)?.[1];
+  assert.ok(source);
+  const pattern = new RegExp(source);
+  for (const value of ['100.64.0.0', '100.64.0.10', '100.99.200.249', '100.100.1.1', '100.119.0.1', '100.127.255.255']) assert.ok(pattern.test(value), value);
+  for (const value of ['', '0.0.0.0', '127.0.0.1', '10.0.0.1', '192.168.1.10', '203.0.113.5', '100.63.255.255', '100.128.0.0', '100.64.0', '100.64.0.256',
+    '100.64.0.010', '100.64.0.1.1', '100.64.0.10:80', ' 100.64.0.10', '100.64.0.10 ', '100.64.0.10/10', '0100.64.0.10', '100x64.0.10', 'fd7a:115c:a1e0::1', 'synthetic.example']) {
+    assert.ok(!pattern.test(value), value);
+  }
+});

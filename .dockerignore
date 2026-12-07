@@ -1,5 +1,6 @@
 **
 !compose.yaml
+!compose.tailscale.yaml
 !db/
 !db/**
 !grafana/
