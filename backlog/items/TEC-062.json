@@ -6,7 +6,7 @@
   "module": "MOD-001",
   "type": "Task",
   "priority": "P0",
-  "status": "In Progress",
+  "status": "Done",
   "branch": "task/TEC-062-cache-prompt-data-ora",
   "dependencies": [],
   "requirements": [
@@ -34,5 +34,8 @@
   ],
   "remarks": [
     "Cambio di scope della v0.6.0 e priorità P0 concordati con l'utente il 2026-12-07. L'utente rinuncia al confronto dell'intero catalogo sul codice precedente previsto da design/conversation-tests (stimato 14-18 USD); l'intero catalogo sulla nuova revisione è eseguito da SPIKE-005, dopo il merge, come riferimento."
-  ]
+  ],
+  "outcome": "Data e ora Europe/Rome inviate in un messaggio di sistema finale, nella sola copia in uscita; messaggio di sistema e cronologia restano un inizio identico tra richieste (test in test:author, fallito col codice precedente). Superati test:hermes, test:author, test:compaction, test:usage e gate. Prove reali gpt-6.2-sol medium su 26 scenari con date: 20 OK e 6 errori, ripetuti una volta: 3 OK e 3 ancora falliti nel solo controllo lessicale, non risolti; 95% dei token in ingresso dalla cache, 1,05 USD riportati. Dettagli in docs/operations/TEC-062-prove.md.",
+  "changelog": "Changed: conversazioni meno costose, perché la cronologia già inviata al modello viene riusata dalla cache",
+  "closed_at": "2026-12-07"
 }
