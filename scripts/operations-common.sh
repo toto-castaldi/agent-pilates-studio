@@ -13,8 +13,11 @@ validate_project() {
   esac
 }
 
+# GRAFANA_TAILSCALE_ADDRESS is set only by prod.sh, after validating prod.env.
 compose() {
-  docker compose --project-directory "$OPERATIONS_ROOT" -f "$OPERATIONS_ROOT/compose.yaml" -p "$PROJECT" "$@"
+  local files=(-f "$OPERATIONS_ROOT/compose.yaml")
+  [[ -z ${GRAFANA_TAILSCALE_ADDRESS:-} ]] || files+=(-f "$OPERATIONS_ROOT/compose.tailscale.yaml")
+  docker compose --project-directory "$OPERATIONS_ROOT" "${files[@]}" -p "$PROJECT" "$@"
 }
 
 # A rollback requires the complete, quiescent PostgreSQL + Hermes backup.

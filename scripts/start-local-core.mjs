@@ -40,6 +40,10 @@ export async function startLocal({ lstat, mkdir, open, readFile, rename, unlink,
     // identities live only in the database (ADR-003). Name the keys, never values.
     const obsolete = OBSOLETE_IDENTITY_KEYS.filter((key) => config[key] !== undefined);
     if (obsolete.length) throw new SafeError(`Rimuovere da .env le chiavi non più usate: ${obsolete.join(', ')}.`);
+    // Production only (TEC-061): development keeps Grafana on loopback.
+    if (config.GRAFANA_TAILSCALE_ADDRESS !== undefined) {
+      throw new SafeError('GRAFANA_TAILSCALE_ADDRESS appartiene alla produzione: rimuoverla da .env.');
+    }
     const required = {
       DB_ADMIN_PASSWORD: 'db-admin',
       DB_MIGRATOR_PASSWORD: 'db-migrator',

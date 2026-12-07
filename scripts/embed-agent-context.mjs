@@ -11,6 +11,8 @@ await writeFile('dist/src/agent-context.js', `export const soul = ${JSON.stringi
 // Grafana provisioning and Compose definition for the dashboard contract test.
 const grafana = {
   compose: await readFile('compose.yaml', 'utf8'),
+  composeTailscale: await readFile('compose.tailscale.yaml', 'utf8'),
+  prod: await readFile('scripts/prod.sh', 'utf8'),
   ini: await readFile('grafana/grafana.ini', 'utf8'),
   datasource: await readFile('grafana/provisioning/datasources/metrics.yaml', 'utf8'),
   provider: await readFile('grafana/provisioning/dashboards/metrics.yaml', 'utf8'),

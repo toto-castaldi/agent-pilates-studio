@@ -1,0 +1,7 @@
+# Production only (TEC-061): prod.sh adds this file when prod.env sets
+# GRAFANA_TAILSCALE_ADDRESS. It publishes Grafana on that address in addition to
+# the loopback port of compose.yaml; development never loads it.
+services:
+  grafana:
+    ports:
+      - "${GRAFANA_TAILSCALE_ADDRESS:?}:${GRAFANA_PORT:-13000}:3000"

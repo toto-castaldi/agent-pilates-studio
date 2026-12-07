@@ -334,6 +334,14 @@ test('Grafana requires the private admin password, listens on loopback and is re
   system.put('.env', `${configuration}GRAFANA_PORT=70000\n`);
   assert.equal(await startLocal(system), 1);
   assert.equal(system.errors.at(-1), 'Avvio non riuscito: GRAFANA_PORT non valida.');
+  // The Tailscale address is a production key: refused before any change, never echoed.
+  for (const value of ['100.64.0.10', '']) {
+    system.put('.env', `${configuration}GRAFANA_TAILSCALE_ADDRESS=${value}\n`);
+    start = system.calls.length;
+    assert.equal(await startLocal(system), 1);
+    assert.equal(system.calls.length, start);
+    assert.equal(system.errors.at(-1), 'Avvio non riuscito: GRAFANA_TAILSCALE_ADDRESS appartiene alla produzione: rimuoverla da .env.');
+  }
   // A failed Grafana start stops gateway and broker like any other failure.
   system.put('.env', configuration);
   system.failCommand('grafana');
