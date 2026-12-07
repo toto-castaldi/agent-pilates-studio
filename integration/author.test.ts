@@ -87,7 +87,7 @@ test('database identities admit WhatsApp senders and bind authors through the is
       "from pathlib import Path; p=Path('/opt/data/skill-bundles'); p.mkdir(exist_ok=True); (p/'synthetic-bundle.yaml').write_text('name: synthetic-bundle\\nskills: [studio-presenze, apple-reminders]\\n')"], { stdio: 'pipe' });
     let gateway = `http://${address('hermes')}:8090/whatsapp/webhook`;
     const observationsUrl = `http://${address('model-stub')}:8088/v1/observations`;
-    type Observation = { user: string; system: string; last_role: string; has_studio_tool: boolean; has_sender_number: boolean; profile_name: boolean; history: string[]; tool_contents: string[]; tools: string[] };
+    type Observation = { user: string; system: string; clock: string | null; digests: string[]; last_role: string; has_studio_tool: boolean; has_sender_number: boolean; profile_name: boolean; history: string[]; tool_contents: string[]; tools: string[] };
     const metaUrl = `http://${address('meta-stub')}:8088/observations`;
     const replies = async () => await (await fetch(metaUrl)).json() as { to: string; text: string }[];
     const waitReply = async (before: number, to: string, pattern: RegExp) => {
@@ -425,14 +425,34 @@ test('database identities admit WhatsApp senders and bind authors through the is
       const text = `context-probe-${number}`;
       const payload = body('15555550102', 'WhatsAppProfile Alpha', `synthetic-wamid-${text}`, text);
       assert.equal((await gatewayPost(payload)).status, 200);
-      const result = await waitObservation((entry) => entry.user.includes(text));
+      const result = await waitObservation((entry) => entry.has_studio_tool && entry.user.includes(text));
       await delay(2000);
-      return result.system;
+      return result;
     };
-    const firstPrompt = await probe(1);
+    const firstProbe = await probe(1);
+    const firstPrompt = firstProbe.system;
     assert.ok(firstPrompt.includes('CONTEXT_VERSION_A'));
     assert.ok(firstPrompt.includes('Assistente dello studio Pilates'));
-    const clock = firstPrompt.match(/Data e ora correnti \(Europe\/Rome\): (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d)/)?.[1];
+    // The clock is the last message of every request and the only part that
+    // changes: what precedes it must be an identical, reusable prefix (TEC-062).
+    const toolProbe = body('15555550102', 'WhatsAppProfile Alpha', 'synthetic-wamid-clock-tool', 'clock-tool-probe');
+    assert.equal((await gatewayPost(toolProbe)).status, 200);
+    await waitObservation((entry) => entry.user.includes('clock-tool-probe') && entry.last_role === 'tool');
+    await delay(2000);
+    await probe(11);
+    const sequence = (await (await fetch(observationsUrl)).json() as Observation[]).filter((entry) => entry.has_studio_tool && /context-probe-1|clock-tool-probe/.test(entry.user));
+    assert.equal(sequence.length, 4);
+    for (const [index, request] of sequence.entries()) {
+      const previous = sequence[index - 1];
+      assert.ok(!request.system.includes('Data e ora correnti'));
+      assert.ok(request.clock);
+      if (!previous) continue;
+      assert.equal(request.system, previous.system);
+      assert.ok(request.digests.length > previous.digests.length);
+      assert.deepEqual(request.digests.slice(0, previous.digests.length), previous.digests);
+    }
+    assert.ok(new Set(sequence.map((entry) => entry.clock)).size >= 3, 'the clock advances between turns');
+    const clock = firstProbe.clock?.match(/^Data e ora correnti \(Europe\/Rome\): (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d)$/)?.[1];
     assert.ok(clock && Math.abs(Date.now() - Date.parse(clock)) < 120_000);
     assert.equal(execFileSync('docker', ['inspect', '--format', '{{range .Mounts}}{{if eq .Destination "/opt/data/SOUL.md"}}{{.RW}}{{end}}{{end}}', gatewayId], { encoding: 'utf8' }).trim(), 'false');
     const memoryCheck = [
@@ -460,7 +480,7 @@ test('database identities admit WhatsApp senders and bind authors through the is
       'from datetime import datetime, timezone',
       'import agent.turn_request_assembly as assembly',
       'import pilates_trusted',
-      "assembly.build_api_messages = lambda agent, messages, **kwargs: ([{'role': 'system', 'content': 'base'}], 'base')",
+      "assembly.build_api_messages = lambda agent, messages, **kwargs: ([{'role': 'system', 'content': 'base'}, *messages], 'base')",
       'pilates_trusted.install()',
       'class Clock:',
       '    instant = None',
@@ -471,7 +491,7 @@ test('database identities admit WhatsApp senders and bind authors through the is
       '    Clock.instant = datetime.fromisoformat(instant)',
       "    history = [{'role': 'user', 'content': 'synthetic'}]",
       '    wire, system = assembly.build_api_messages(None, history)',
-      "    assert expected in system and wire[0]['content'] == system",
+      "    assert system == 'base' and wire == [{'role': 'system', 'content': 'base'}, {'role': 'user', 'content': 'synthetic'}, {'role': 'system', 'content': 'Data e ora correnti (Europe/Rome): ' + expected}], wire",
       "    assert history == [{'role': 'user', 'content': 'synthetic'}]",
     ].join('\n');
     execFileSync('docker', ['exec', '--user', '10000', gatewayId, '/opt/hermes/.venv/bin/python', '-c', clockCheck], { stdio: 'pipe', timeout: 60_000 });
@@ -488,9 +508,9 @@ test('database identities admit WhatsApp senders and bind authors through the is
     // An unusable session store must prevent this separate launcher from starting.
     assert.throws(() => execFileSync('docker', ['exec', '--user', '10000', '-e', 'HERMES_HOME=/dev/null', gatewayId, '/opt/hermes/libexec/hermes', 'gateway', 'run'], { stdio: 'pipe', timeout: 60_000 }));
     await writeFile(soulPath, `${soul}\nCONTEXT_VERSION_B\n`);
-    assert.ok((await probe(2)).includes('CONTEXT_VERSION_A'));
+    assert.ok((await probe(2)).system.includes('CONTEXT_VERSION_A'));
     execFileSync('docker', ['exec', '--user', '10000', gatewayId, '/opt/hermes/libexec/hermes-upstream', 'sessions', 'refresh-prompts'], { stdio: 'pipe', timeout: 60_000 });
-    const refreshed = await probe(3);
+    const refreshed = (await probe(3)).system;
     assert.ok(refreshed.includes('CONTEXT_VERSION_B'));
     assert.ok(!refreshed.includes('CONTEXT_VERSION_A'));
     await writeFile(soulPath, `${soul}\nCONTEXT_VERSION_C\n`);
@@ -499,7 +519,7 @@ test('database identities admit WhatsApp senders and bind authors through the is
     gateway = `http://${address('hermes')}:8090/whatsapp/webhook`;
     // With no cached agent /btw takes the separate one-shot summary route.
     await sideProbe('cold');
-    const afterRestart = await probe(4);
+    const afterRestart = (await probe(4)).system;
     assert.ok(afterRestart.includes('CONTEXT_VERSION_C'));
     assert.ok(!afterRestart.includes('CONTEXT_VERSION_B'));
     const noClockInState = [
