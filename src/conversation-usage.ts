@@ -61,13 +61,13 @@ export class CompletionUsageReader {
   }
 }
 
-/** The reasoning level sent with a main (tool-enabled) request; null for auxiliary requests. */
+/** The reasoning level (for Claude models Hermes uses `verbosity`) sent with a main (tool-enabled) request; null for auxiliary requests. */
 export function sentReasoning(request: unknown): string | null {
   const body = object(request);
   if (!Array.isArray(body.tools) || !body.tools.length) return null;
   const reasoning = object(body.reasoning);
   if (reasoning.enabled === false) return 'none';
-  const effort = reasoning.effort ?? body.reasoning_effort;
+  const effort = reasoning.effort ?? body.reasoning_effort ?? body.verbosity;
   return typeof effort === 'string' && /^[a-z]{1,12}$/.test(effort) ? effort : 'unset';
 }
 

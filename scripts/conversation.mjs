@@ -128,7 +128,7 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
   const totals = emptyTotals();
   let inFlight = 0;
   let turnsRun = 0;
-  let httpErrors = 0;
+  const httpErrors = [];
   let outcome = 'infrastructure';
   let databaseOk = null;
   const startedAt = Date.now();
@@ -140,7 +140,9 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
     await writeFile(join(directory, 'config.yaml'), (await readFile('hermes/config.yaml', 'utf8')).replace('\ndisplay:\n', '\ndisplay:\n  tool_progress: off\n'));
     const socketDirectory = join(directory, 'socket');
     await mkdir(socketDirectory, { mode: 0o700 });
-    await writeFile(override, `services:\n  model-proxy:\n    image: ${project}-hermes\n    entrypoint: ["/opt/hermes/.venv/bin/python", "/model_proxy.py"]\n    volumes:\n      - ${JSON.stringify(`${resolve('scenarios/model_proxy.py')}:/model_proxy.py:ro`)}\n      - ${JSON.stringify(`${socketDirectory}:/run/host-proxy:ro`)}\n    logging:\n      driver: none\n  meta-stub:\n    image: ${project}-hermes\n    entrypoint: ["/opt/hermes/.venv/bin/python", "/meta_stub.py"]\n    volumes:\n      - ${JSON.stringify(`${resolve('scenarios/meta_stub.py')}:/meta_stub.py:ro`)}\n    logging:\n      driver: none\n  hermes:\n    environment:\n      OPENROUTER_BASE_URL: http://model-proxy:8089/api/v1\n      NO_PROXY: model-proxy,meta-stub,localhost,127.0.0.1\n    volumes:\n      - ${JSON.stringify(`${resolve('scenarios/gateway-launcher.sh')}:/opt/hermes/libexec/hermes:ro`)}\n      - ${JSON.stringify(`${join(directory, 'config.yaml')}:/opt/data/config.yaml:ro`)}\n`);
+    // Hermes sends the reasoning level only to openrouter.ai hosts: inside the
+    // project network the relay answers to a subdomain of it.
+    await writeFile(override, `services:\n  model-proxy:\n    image: ${project}-hermes\n    entrypoint: ["/opt/hermes/.venv/bin/python", "/model_proxy.py"]\n    volumes:\n      - ${JSON.stringify(`${resolve('scenarios/model_proxy.py')}:/model_proxy.py:ro`)}\n      - ${JSON.stringify(`${socketDirectory}:/run/host-proxy:ro`)}\n    logging:\n      driver: none\n    networks:\n      default:\n        aliases: [relay.openrouter.ai]\n  meta-stub:\n    image: ${project}-hermes\n    entrypoint: ["/opt/hermes/.venv/bin/python", "/meta_stub.py"]\n    volumes:\n      - ${JSON.stringify(`${resolve('scenarios/meta_stub.py')}:/meta_stub.py:ro`)}\n    logging:\n      driver: none\n  hermes:\n    environment:\n      OPENROUTER_BASE_URL: http://relay.openrouter.ai:8089/api/v1\n      NO_PROXY: relay.openrouter.ai,model-proxy,meta-stub,localhost,127.0.0.1\n    volumes:\n      - ${JSON.stringify(`${resolve('scenarios/gateway-launcher.sh')}:/opt/hermes/libexec/hermes:ro`)}\n      - ${JSON.stringify(`${join(directory, 'config.yaml')}:/opt/data/config.yaml:ro`)}\n`);
     composeReady = true;
     stage = 'costruzione immagine';
     compose('build', 'hermes');
@@ -191,7 +193,7 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
         delete responseHeaders.connection;
         delete responseHeaders['transfer-encoding'];
         outgoing.writeHead(response.statusCode || 502, responseHeaders);
-        if (completion && (response.statusCode || 502) >= 400) httpErrors++;
+        if (completion && (response.statusCode || 502) >= 400) httpErrors.push(response.statusCode || 502);
         if ((response.statusCode || 502) >= 400) account(null, false);
         else if (completion) {
           const reader = new CompletionUsageReader(/event-stream/.test(response.headers['content-type'] ?? ''));

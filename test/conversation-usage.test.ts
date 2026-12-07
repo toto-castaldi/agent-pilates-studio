@@ -40,6 +40,7 @@ test('a request without a reported cost makes the total incomplete, not estimate
 test('the reasoning level is read only from main requests', () => {
   const tools = [{}];
   assert.equal(sentReasoning({ tools, reasoning: { enabled: true, effort: 'low' } }), 'low');
+  assert.equal(sentReasoning({ tools, verbosity: 'medium' }), 'medium');
   assert.equal(sentReasoning({ tools, reasoning: { enabled: false } }), 'none');
   assert.equal(sentReasoning({ tools, reasoning: { effort: 'private text' } }), 'unset');
   assert.equal(sentReasoning({ tools }), 'unset');
