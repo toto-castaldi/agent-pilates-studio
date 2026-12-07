@@ -11,7 +11,9 @@ export function proxyHeaders(
   if (headers.authorization !== `Bearer ${syntheticToken}`
       || !['GET', 'POST'].includes(method ?? '')
       || !path?.startsWith('/api/v1/')) return null;
-  const forwarded = { ...headers, authorization: `Bearer ${apiKey}`, host: 'openrouter.ai' };
+  const forwarded = { ...headers, authorization: `Bearer ${apiKey}`, host: 'openrouter.ai',
+    // Uncompressed responses let the harness read the reported usage.
+    'accept-encoding': 'identity' };
   delete forwarded.connection;
   delete forwarded['transfer-encoding'];
   return forwarded;

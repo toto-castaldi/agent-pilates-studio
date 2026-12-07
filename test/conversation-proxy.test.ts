@@ -8,6 +8,6 @@ test('model relay requires the synthetic bearer, method and API path', () => {
   assert.equal(proxyHeaders('GET', '/other', original, 'synthetic', 'key'), null);
   assert.equal(proxyHeaders('DELETE', '/api/v1/models', original, 'synthetic', 'key'), null);
   const result = proxyHeaders('POST', '/api/v1/chat/completions', original, 'synthetic', 'key');
-  assert.deepEqual(result, { authorization: 'Bearer key', host: 'openrouter.ai', 'content-type': 'application/json' });
+  assert.deepEqual(result, { authorization: 'Bearer key', host: 'openrouter.ai', 'accept-encoding': 'identity', 'content-type': 'application/json' });
   assert.equal(original.authorization, 'Bearer synthetic');
 });
