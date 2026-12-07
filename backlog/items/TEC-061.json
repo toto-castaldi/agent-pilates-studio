@@ -31,7 +31,7 @@
   ],
   "remarks": [
     "Cambio di scope della v0.6.0 concordato il 2026-12-05: porta 13100, bind sull'IP Tailscale, priorità P2.",
-    "Controlli manuali del 2026-12-07 (docs/operations/TEC-061-prove.md): ritorno indietro superato; riavvio reale NON eseguito e NON superato, rimandato al primo riavvio in presenza con la deroga di AGENTS.md §8; accesso e porte parziale: mancano la dashboard con admin e i 404 sull'hostname pubblico."
+    "Controlli manuali del 2026-12-07 (docs/operations/TEC-061-prove.md): accesso e porte e ritorno indietro superati; riavvio reale NON eseguito e NON superato, rimandato al primo riavvio in presenza con la deroga di AGENTS.md §8."
   ],
   "outcome": "Grafana di produzione pubblicato anche sull'indirizzo Tailscale: chiave facoltativa GRAFANA_TAILSCALE_ADDRESS di prod.env (100.64.0.0/10), file compose.tailscale.yaml nell'immagine ops, controllo preventivo che l'indirizzo esista sul server, rifiuto in start:local. Gate, test:local, hot-backup e reboot.test (indirizzo sintetico in Docker-in-Docker: solo loopback e Tailscale in ascolto) superati. Se al riavvio manca l'indirizzo, il solo Grafana resta fermo e scollegato dalla rete: ripristino manuale documentato in TEC-035. Prove reali su jarvis affidate ai controlli manuali dell'utente.",
   "manual_checks": [
@@ -39,6 +39,7 @@
     "Riavvio di jarvis: passo 3 di docs/operations/TEC-061-prove.md; PostgreSQL, broker e gateway tornano healthy; Grafana riparte da solo oppure con il ripristino manuale indicato; riferire quale dei due",
     "Ritorno indietro: passo 4 di docs/operations/TEC-061-prove.md; docker port mostra di nuovo solo 127.0.0.1:13100"
   ],
+  "manual_check_result": "Accesso e porte: superato (dashboard con admin via rete Tailscale confermata dall'utente, solo loopback e Tailscale in ascolto, anonimo respinto, hostname pubblico 404). Ritorno indietro: superato. Riavvio reale di jarvis: NON eseguito e NON superato, rimandato al primo riavvio in presenza; accettata la prova Docker-in-Docker con la deroga di AGENTS.md §8.",
   "changelog": "Added: La dashboard Grafana di produzione si apre dalla rete Tailscale, senza tunnel SSH",
   "closed_at": "2026-12-07"
 }
