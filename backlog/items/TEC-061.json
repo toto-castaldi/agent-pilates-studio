@@ -39,7 +39,7 @@
     "Riavvio di jarvis: passo 3 di docs/operations/TEC-061-prove.md; PostgreSQL, broker e gateway tornano healthy; Grafana riparte da solo oppure con il ripristino manuale indicato; riferire quale dei due",
     "Ritorno indietro: passo 4 di docs/operations/TEC-061-prove.md; docker port mostra di nuovo solo 127.0.0.1:13100"
   ],
-  "manual_check_result": "Accesso e porte: superato (dashboard con admin via rete Tailscale confermata dall'utente, solo loopback e Tailscale in ascolto, anonimo respinto, hostname pubblico 404). Ritorno indietro: superato. Riavvio reale di jarvis: NON eseguito e NON superato, rimandato al primo riavvio in presenza; accettata la prova Docker-in-Docker con la deroga di AGENTS.md §8.",
+  "manual_check_result": "Accesso e porte: superato (l'utente conferma la dashboard visibile con admin; Grafana raggiunto dal portatile con il nome MagicDNS; solo loopback e Tailscale in ascolto, anonimo respinto, hostname pubblico 404). Ritorno indietro: superato. Riavvio reale di jarvis: NON eseguito e NON superato, rimandato al primo riavvio in presenza; accettata la prova Docker-in-Docker con la deroga di AGENTS.md §8.",
   "changelog": "Added: La dashboard Grafana di produzione si apre dalla rete Tailscale, senza tunnel SSH",
   "closed_at": "2026-12-07"
 }
