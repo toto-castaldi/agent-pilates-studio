@@ -6,6 +6,21 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) e il p
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08
+
+### Added
+
+- diagnosi dei tempi di risposta per fase, compattazione e richiesta al modello, con pannelli e guida per i turni lenti (TEC-060)
+- La dashboard Grafana di produzione si apre dalla rete Tailscale, senza tunnel SSH (TEC-061)
+
+### Changed
+
+- conversazioni meno costose, perché la cronologia già inviata al modello viene riusata dalla cache (TEC-062)
+
+### Fixed
+
+- l'agente aggiunge un giorno alle abitudini di un insegnante senza sostituire quelle già registrate (TEC-063)
+
 ## [0.5.0] - 2026-11-26
 
 ### Added
