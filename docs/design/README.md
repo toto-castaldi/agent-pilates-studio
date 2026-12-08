@@ -1,6 +1,6 @@
 # Technical design — agent-pilates-studio
 
-**Target version:** nessuna (v0.5.0 rilasciata)
+**Target version:** nessuna (v0.6.0 rilasciata)
 
 Il *come* del progetto, un file per argomento (`docs/process/docs.md` §2). I requisiti sono in `docs/requirements/`. Gli item citano un argomento come `design/<topic>` (il file `docs/design/<topic>.md`); le decisioni con alternative rilevanti sono in `docs/adr/`. L'elenco degli argomenti si ottiene con `python3 .agents/tools/backlog.py docs`; `docs --for <ID>` elenca i file necessari per un item.
 
@@ -38,9 +38,9 @@ Per aggiungere un argomento copiare `_TEMPLATE.md` in `<topic>.md` (kebab-case m
 | Contesto dell'agente | Nucleo `SOUL.md` entro 15.000 caratteri e sette skill native di sola lettura caricate solo con `skill_view`; funzioni SQL per le ricostruzioni | Ridurre il contesto stabile senza trasferire regole di comportamento nel codice (ADR-004). |
 | Canale | API WhatsApp Business tramite il gateway nativo di Hermes e un'app Meta per ambiente | Usare l'integrazione nativa con autenticazione dei webhook. |
 | Rilascio | Versioni fissate, immagini pubblicate dalla CI, aggiornamento avviato esplicitamente | Riproducibilità e controllo operativo, senza deploy automatico. |
-| Metriche d'uso | Misura nel gateway, costo da `usage.cost` di OpenRouter, scrittura tramite il broker in una tabella privata append-only, Grafana fissata con provisioning nell'immagine e ruolo di sola lettura | L'agente non legge, non scrive e non dichiara le metriche; consultazione riproducibile solo via SSH (`usage-metrics`). |
+| Metriche d'uso | Misura nel gateway, costo da `usage.cost` di OpenRouter, scrittura tramite il broker in una tabella privata append-only, Grafana fissata con provisioning nell'immagine e ruolo di sola lettura | L'agente non legge, non scrive e non dichiara le metriche; consultazione riproducibile via SSH e, in produzione, dalla rete Tailscale dell'operatore (`usage-metrics`). |
 | CI | GitHub Actions | Verificare il solo gate rapido, con esito dipendente solo dal commit, senza deploy automatico; suite di integrazione in locale. |
 
 ## Open decisions
 
-- **Job cron e messaggi pianificati** — abilitazione, permessi di creazione e accesso al database dei turni senza mittente autenticato; nessun item pianificato, fuori scope della v0.5.0.
+- **Job cron e messaggi pianificati** — abilitazione, permessi di creazione e accesso al database dei turni senza mittente autenticato; nessun item pianificato.

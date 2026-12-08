@@ -1,6 +1,6 @@
 # Requirements — agent-pilates-studio
 
-**Target version:** v0.6.0
+**Target version:** nessuna (v0.6.0 rilasciata)
 
 **State:** baseline
 
@@ -30,28 +30,7 @@ Gli utilizzatori registrano, consultano e aggiornano via WhatsApp le abitudini s
 
 ## Scope
 
-### In scope for v0.6.0
-
-- Diagnosi dei tempi di risposta per ogni turno dell'agente: consegna, stato alla ripresa, fasi del turno, compattazioni e richieste al modello, registrati con le metriche d'uso e consultabili nella dashboard (REQ-OPS-013).
-- Accesso diretto alla dashboard Grafana di produzione dalla rete Tailscale dell'operatore, oltre al tunnel SSH (REQ-OPS-012).
-- Riduzione del costo dei turni dell'agente rendendo riutilizzabile la cache del prompt del modello, senza cambiare i comportamenti richiesti (REQ-AGENT-002, REQ-OPS-011).
-- Ricerca, con prove conversazionali reali su dati sintetici, di un modello e livello di thinking più economici con qualità sufficiente (SPIKE-005; REQ-AGENT-002, REQ-NFR-006).
-- Istruzioni dell'agente più affidabili con il modello predefinito, a partire dagli errori sullo stato del database, verificate con prove conversazionali reali su dati sintetici (REQ-AGENT-008, REQ-NFR-006).
-- Le capacità delle versioni precedenti restano disponibili e i loro requisiti restano vincolanti.
-
-### Out of scope for v0.6.0
-
-Non introdurre queste capacità senza concordare e registrare un cambio di scope:
-
-- Richiesta automatica delle presenze da parte dell'agente dopo la lezione, job cron e messaggi pianificati diversi dal backup di REQ-OPS-010; copia dei backup fuori dal server.
-- Disattivazione degli insegnanti dalla pianificazione, dati di profilo oltre a nome, cognome e telefono, compensi e ore lavorate, permessi differenziati sulle operazioni dello studio; sale, attrezzature e capienza. La sola revoca dell'accesso e la gestione dell'anagrafica riservata al gestore sono invece in scope.
-- Pacchetti di lezioni, conteggio delle lezioni residue e pagamenti.
-- Presenze future, assenze future non giustificate, collegamento tra un recupero e l'assenza che compensa, chiusure e altre eccezioni della pianificazione settimanale diverse dalle partecipazioni previste di REQ-STUDIO-018.
-- Anagrafica degli utilizzatori separata dagli insegnanti, più gestori, ruoli configurabili e uso dell'agente da parte di clienti o altre categorie di persone.
-- Dati dei clienti oltre a nome, cognome, regole di allenamento, presenze e assenze.
-- Modifica del nome visualizzato del profilo WhatsApp Business su Meta, creazione del server e installazione dei suoi prerequisiti Docker/Compose, DNS, certificati e deploy automatico.
-- Avvisi automatici e monitoraggio oltre alle metriche d'uso e alla diagnosi di REQ-OPS-011 e REQ-OPS-013; accesso alla dashboard dall'hostname pubblico; ricostruzione dello storico delle metriche precedente alla loro attivazione.
-- Adozione in produzione o come predefinito di un altro modello o livello di thinking: SPIKE-005 si ferma alla raccomandazione.
+Nessuna versione aperta: scope e accettazione della prossima versione si concordano e si registrano qui prima della pianificazione. Le capacità delle versioni rilasciate restano disponibili e i loro requisiti restano vincolanti.
 
 ## Areas
 

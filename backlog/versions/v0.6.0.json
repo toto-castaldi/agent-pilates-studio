@@ -1,7 +1,8 @@
 {
   "id": "v0.6.0",
   "goal": "Diagnosi dei tempi di risposta dell'agente, a partire dal ritardo della prima risposta dopo un periodo di inattività, e scelta di un modello e livello di thinking più economici con qualità sufficiente.",
-  "state": "Open",
+  "state": "Closed",
+  "closed_at": "2026-12-08",
   "scope_changes": [
     "2026-12-05: Aggiunto l'accesso diretto a Grafana di produzione dalla rete Tailscale dell'operatore (REQ-OPS-012), concordato il 2026-12-05.",
     "2026-12-05: Aggiunto SPIKE-005: ricerca con prove conversazionali reali di modello e livello di thinking più economici con qualità sufficiente (REQ-AGENT-002, REQ-NFR-006), concordato il 2026-12-05.",
