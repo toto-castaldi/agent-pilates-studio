@@ -1,0 +1,40 @@
+{
+  "id": "TEC-063",
+  "title": "Correzioni a prompt e skill per gpt-6.1-terra medium",
+  "version": "v0.6.0",
+  "epic": "EPIC-002",
+  "module": "MOD-001",
+  "type": "Task",
+  "priority": "P1",
+  "status": "Todo",
+  "dependencies": [
+    "SPIKE-005"
+  ],
+  "requirements": [
+    "REQ-AGENT-008",
+    "REQ-NFR-006",
+    "REQ-NFR-002",
+    "REQ-STUDIO-006",
+    "REQ-STUDIO-012",
+    "REQ-STUDIO-013",
+    "REQ-STUDIO-014"
+  ],
+  "design_references": [
+    "design/agent-context",
+    "design/conversation-tests",
+    "design/test-strategy"
+  ],
+  "description": "SPIKE-005 ha portato l'utente a scegliere openai/gpt-6.1-terra medium come prossimo modello di produzione: costa il 48% in meno per turno, ma ha avuto un errore di database (insegnanti-cognome-e-riconoscimento, turno 3) e fallisce due volte su due, per il solo testo, tre scenari che il modello attuale supera: consultazione-lezioni-senza-insegnante, presenze-data-odierna e sostituzione-non-attesa-ambigua. L'item riduce questi errori con modifiche a SOUL.md e alle skill, prima di usare il modello in produzione. L'errore di database ha la priorità: lo stesso turno è sbagliato anche da altri modelli, quindi una causa nelle istruzioni è plausibile ma non verificata.",
+  "acceptance_criteria": [
+    "L'harness conversazionale ha un'opzione, spenta per default, per proseguire lo scenario dopo un errore del solo testo e fermarsi a quello di database, riportando l'esito di ogni turno senza testi o segreti; lo scenario con errori resta fallito. Test di unità, README e design/conversation-tests sono aggiornati.",
+    "Per l'errore di database e per i tre scenari falliti stabilmente la causa è documentata, oppure dichiarata non accertata con le ipotesi escluse.",
+    "Le correzioni stanno solo in SOUL.md, entro 15.000 caratteri, e nelle skill versionate, senza regole duplicate nel codice. Catalogo e controlli non cambiano per far passare le prove; un controllo ritenuto in contrasto con i requisiti è riportato all'utente prima di modificarlo.",
+    "Con openai/gpt-6.1-terra medium l'intero catalogo è eseguito due volte prima e due volte dopo le correzioni, con la stessa versione dell'harness e l'opzione di prosecuzione: dopo le correzioni non ci sono errori di database e insegnanti-cognome-e-riconoscimento non ne ha in almeno cinque esecuzioni. Un errore di database residuo è riportato all'utente e non permette di chiudere l'item senza una sua decisione.",
+    "Gli errori del solo testo sono accettati ma elencati per scenario e confrontati prima e dopo; un peggioramento stabile è motivato o corretto.",
+    "Le prove reali usano solo dati sintetici, entro un budget concordato con l'utente prima delle esecuzioni e con il tetto impostato nell'harness; esiti, costi riportati da OpenRouter, revisioni e limiti sono in docs/operations/, senza segreti, testi o numeri.",
+    "Superano le suite di integrazione pertinenti a istruzioni e skill; nessuna modifica al predefinito, alla configurazione di produzione o ai dati."
+  ],
+  "remarks": [
+    "Cambio di scope della v0.6.0 concordato con l'utente il 2026-12-08: le correzioni precedono la chiusura della versione e l'uso di gpt-6.1-terra in produzione."
+  ]
+}
