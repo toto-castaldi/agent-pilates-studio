@@ -6,7 +6,7 @@
   "module": "MOD-001",
   "type": "Bug",
   "priority": "P2",
-  "status": "In Progress",
+  "status": "Done",
   "branch": "fix/BUG-007-controlli-prove-conversazionali",
   "dependencies": [
     "TEC-063"
@@ -30,5 +30,7 @@
     "Test di regressione in memoria coprono i tre difetti, falliscono con il codice precedente e verificano che i casi errati restino rifiutati.",
     "I due scenari sono eseguiti almeno due volte con openai/gpt-6.1-terra medium, con dati sintetici ed entro un budget concordato con l'utente prima delle esecuzioni; nessun fallimento dipende dai tre controlli e gli altri esiti sono riportati.",
     "Nessuna modifica a SOUL.md, skill, modello predefinito o produzione; le prove di TEC-063 non sono riscritte."
-  ]
+  ],
+  "outcome": "Corretti i tre controlli: nome censito dell'autore nei due scenari e verifica dell'intero catalogo, apostrofi equivalenti, ora intera riconosciuta prima del punto di fine frase. Quattro test di regressione in memoria, falliti con il codice precedente; gate e test:local superati. Due esecuzioni reali per scenario con gpt-6.1-terra medium, tutte superate, 0,0756 USD su 1 (docs/operations/BUG-007-prove.md).",
+  "closed_at": "2026-12-08"
 }
