@@ -67,7 +67,7 @@ test('assignment catalog covers recording, confirmations, identity, correction a
   const harness = await readFile('scripts/conversation.mjs', 'utf8');
   assert.match(harness, /assignmentScenarioMatches\(seededSnapshot, current, assignmentExpected\)/);
   assert.match(harness, /historyPreserved\(previous, current\)/);
-  assert.ok(harness.indexOf('const stateOk =') < harness.indexOf('if (!responseMatches(text, expectedResponse))'), 'database checks must also run on a lexical failure');
+  assert.ok(harness.indexOf('const stateOk =') < harness.indexOf('if (!responseOk)'), 'database checks must also run on a lexical failure');
   // US-015: historical fixtures may bypass only the rule and assignment author
   // triggers, inside the migrator's setup transaction; teachers keep theirs and
   // are registered only through the guided management functions (TEC-042).
