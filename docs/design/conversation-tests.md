@@ -18,7 +18,7 @@
 
 ## Prosecuzione dopo un errore di testo
 
-Per default uno scenario si ferma al primo errore. `CONVERSATION_CONTINUE=1` lo fa proseguire dopo un errore del solo testo, con database e aggregazione conformi; un errore di database o di aggregazione lo ferma, anche se è sbagliato pure il testo, e ne diventa l'esito. Uno scenario arrivato in fondo con errori di testo resta fallito (`response`, al primo turno errato). L'esito di ogni turno è stampato con l'opzione e registrato sempre in `turnOutcomes` di `CONVERSATION_RESULTS`, senza testi; un turno avviato e non valutato riporta il motivo. La logica pura è in `src/conversation-turns.ts`. Dopo un errore di testo i turni seguenti hanno nella cronologia una risposta difforme: il loro esito testuale può dipenderne.
+Per default uno scenario si ferma al primo errore. `CONVERSATION_CONTINUE=1` lo fa proseguire dopo un errore del solo testo, con database e aggregazione conformi; un errore di database o di aggregazione lo ferma, anche se è sbagliato pure il testo, e ne diventa l'esito. Uno scenario arrivato in fondo con errori di testo resta fallito (`response`, al primo turno errato). L'esito di ogni turno è stampato con l'opzione e registrato sempre in `turnOutcomes` di `CONVERSATION_RESULTS`, senza testi; un turno avviato e non valutato riporta il motivo. La logica pura è in `src/conversation-turns.ts`. Dopo un errore di testo i turni seguenti hanno nella cronologia una risposta difforme: il loro esito testuale può dipenderne. Esempio d'uso: [prove di TEC-063](../operations/TEC-063-prove.md).
 
 ## Fixture e date
 

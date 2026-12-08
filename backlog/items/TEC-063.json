@@ -6,7 +6,7 @@
   "module": "MOD-001",
   "type": "Task",
   "priority": "P1",
-  "status": "In Progress",
+  "status": "Done",
   "branch": "task/TEC-063-correzioni-prompt-terra-medium",
   "dependencies": [
     "SPIKE-005"
@@ -37,5 +37,8 @@
   ],
   "remarks": [
     "Cambio di scope della v0.6.0 concordato con l'utente il 2026-12-08: le correzioni precedono la chiusura della versione e l'uso di gpt-6.1-terra in produzione."
-  ]
+  ],
+  "outcome": "Opzione CONVERSATION_CONTINUE dell'harness con esito per turno; corretti SOUL.md e cinque skill. Con openai/gpt-6.1-terra medium, due cataloghi prima (49 e 51 su 61, errori di database 2 e 1) e due dopo (58 e 56 su 61, nessun errore di database); insegnanti-cognome-e-riconoscimento 5/5. Costo totale 6,78 USD. Tre controlli segnalati all'utente e non modificati, due scenari dei quali non superabili. Gate, test:local, test:author e test:hermes superati. Evidenze in docs/operations/TEC-063-prove.md.",
+  "changelog": "Fixed: l'agente aggiunge un giorno alle abitudini di un insegnante senza sostituire quelle già registrate",
+  "closed_at": "2026-12-08"
 }
