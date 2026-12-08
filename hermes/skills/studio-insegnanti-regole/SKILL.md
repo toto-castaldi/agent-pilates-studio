@@ -13,7 +13,7 @@ WITH new_rule AS (
   VALUES ($1, $2) RETURNING id
 )
 INSERT INTO app.teacher_rule_intervals (rule_id, weekday, start_time_min, start_time_max)
-SELECT id, $3::smallint, $4::time, $5::time FROM new_rule
+SELECT id, $3::smallint, $4::text::time, $5::text::time FROM new_rule
 ```
 
 Se **la stessa comunicazione** descrive un'abitudine con più giorni o orari, registra **una sola regola** con un intervallo distinto per ogni giorno o orario, non una regola separata per ciascun giorno. Inserisci la regola e tutti gli intervalli nella stessa istruzione; per esempio con due intervalli:
@@ -26,8 +26,8 @@ WITH new_rule AS (
 INSERT INTO app.teacher_rule_intervals (rule_id, weekday, start_time_min, start_time_max)
 SELECT new_rule.id, slots.weekday, slots.minimum, slots.maximum
 FROM new_rule CROSS JOIN (VALUES
-  ($3::smallint, $4::time, $5::time),
-  ($6::smallint, $7::time, $8::time)
+  ($3::smallint, $4::text::time, $5::text::time),
+  ($6::smallint, $7::text::time, $8::text::time)
 ) AS slots(weekday, minimum, maximum)
 ```
 
