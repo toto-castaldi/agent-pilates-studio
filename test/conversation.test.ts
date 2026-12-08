@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type ActualState, type ExpectedState, assignmentScenarioMatches, attendanceScenarioMatches, hasHomeChannelNotice, historyPreserved, responseMatches, romeDate, scenarioLaterTime, scenarioRelativeDate, scenarioRelativeTimestamp, snapshotsMatch, stateMatches, teacherScenarioMatches } from '../src/conversation.js';
+import { catalog } from '../src/conversation-catalog.js';
 
 const expected: ExpectedState = {
   clients: [{ firstName: 'Antonio', lastName: 'Rossi', authorPhone: '15555550102', authorName: 'Sintetico' }],
@@ -331,4 +332,61 @@ test('the later start time stays today in Rome and is unavailable near midnight'
   assert.equal(scenarioLaterTime(new Date('2026-01-15T19:59:00Z')), '22:00');
   assert.equal(scenarioLaterTime(new Date('2026-01-15T21:00:00Z')), null);
   assert.equal(scenarioLaterTime(new Date('2026-01-15T22:30:00Z')), null);
+});
+
+test('history replies require the registered author, never the WhatsApp profile name', () => {
+  const replies = {
+    'disattivazione-esplicita-storico': (author: string) => `Cristina Neri, lunedì alle 08:00: inserita il 08/12/2026 da ${author}; disattivata perché ha smesso.`,
+    'aggiornamento-implicito': (author: string) => `Antonio Rossi: venerdì alle 09:00, disattivata il 08/12/2026 da ${author} perché spostata a giovedì alle 09:00.`,
+  };
+  for (const [id, reply] of Object.entries(replies)) {
+    const response = catalog.scenarios.find((scenario) => scenario.id === id)?.turns[2].response;
+    assert.ok(response);
+    assert.ok(responseMatches(reply('Ottavia Registrata'), response), id);
+    for (const wrong of ['Operatore Sintetico', 'Sintetico', 'Operatore Falso', 'Ottavia Registrata (Operatore Sintetico)']) {
+      assert.equal(responseMatches(reply(wrong), response), false, `${id}: ${wrong}`);
+    }
+  }
+});
+
+test('no catalog expectation requires the WhatsApp profile name', () => {
+  for (const scenario of catalog.scenarios) {
+    if (!scenario.profile) continue;
+    const profile = scenario.profile;
+    const words = [profile, ...profile.split(' ')].map((word) => word.toLowerCase());
+    const named = (word: string) => words.includes(word.toLowerCase());
+    for (const [index, { response, ...state }] of scenario.turns.entries()) {
+      const where = `${scenario.id}, turn ${index + 1}`;
+      const groups = [...(response.groups ?? []), ...(response.dayGroups ?? []).flatMap((day) => day.groups ?? [])];
+      assert.equal([response.contains, ...groups.map((group) => group.contains)].flat().some(named), false, where);
+      assert.equal((response.anyOf ?? []).some((choices) => choices.every(named)), false, where);
+      const { message: _, ...expected } = state as { message?: string };
+      assert.equal(JSON.stringify(expected).includes(profile), false, where);
+    }
+  }
+});
+
+test('typographic and plain apostrophes are equivalent in texts, expectations and exclusions', () => {
+  for (const [text, word] of [['Non c’è nessuno', "c'è"], ["Non c'è nessuno", 'c’è']]) {
+    assert.ok(responseMatches(text, { contains: [word] }));
+    assert.ok(responseMatches(text, { contains: [], anyOf: [[word]] }));
+    assert.ok(responseMatches(`${text} alle 10:00`, { contains: [], groups: [{ time: '10:00', contains: [word] }] }));
+    assert.equal(responseMatches(text, { contains: [], excludes: [word] }), false);
+  }
+  assert.equal(responseMatches('Non ce nessuno', { contains: ["c'e"] }), false);
+});
+
+test('a whole hour followed by a full stop is recognized, other times are not', () => {
+  const at = (text: string, time = '10:00') => responseMatches(text, { contains: [], times: [time] });
+  for (const text of ['Antonio si allena alle 10.', 'Alle 10. Confermi?', 'Alle 10.\nA domani', '*Venerdì alle 10.*', '(alle 10.)', 'Alle 10.00.', 'Alle 9 e alle 10.']) assert.ok(at(text), text);
+  assert.ok(at('Venerdì alle 9.', '09:00'));
+  assert.ok(at('Venerdì alle 09.', '09:00'));
+  for (const text of ['Alle 10.30', 'Alle 10.30.', 'Alle 10:15', 'Alle 10:15.', 'Alle 10.5', 'Alle 110.', 'Alle 8:10.', 'Alle 8.10.', 'Il 7/10.', '10. Mario', 'Elenco:\n10. Mario', 'Alle 9.']) assert.equal(at(text), false, text);
+  assert.equal(at('Alle 10.', '10:30'), false);
+  assert.equal(at('Alle 10.', '00:00'), false);
+  const row = actual.rules[0];
+  assert.ok(stateMatches({ ...actual, rules: [{ ...row, text: 'Antonio Rossi si allena il venerdì alle 9.' }] }, expected));
+  for (const hour of ['9.30.', '9:15.', '10.']) {
+    assert.equal(stateMatches({ ...actual, rules: [{ ...row, text: `Antonio Rossi si allena il venerdì alle ${hour}` }] }, expected), false);
+  }
 });

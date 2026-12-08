@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from 'pg';
 import { proxyHeaders } from '../dist/src/conversation-proxy.js';
 import { runProcess } from '../dist/src/conversation-process.js';
-import { assignmentScenarioMatches, attendanceScenarioMatches, fixtureCancellationReason, fixtureRuleDeactivationReason, hasHomeChannelNotice, historyPreserved, responseMatches, scenarioLaterTime, scenarioRelativeDate, scenarioRelativeTimestamp, seededTeacherFixturesMatch, snapshotsMatch, stateMatches, teacherScenarioMatches } from '../dist/src/conversation.js';
+import { assignmentScenarioMatches, attendanceScenarioMatches, fixtureCancellationReason, fixtureRuleDeactivationReason, hasHomeChannelNotice, historyPreserved, normalized as lexical, responseMatches, scenarioLaterTime, scenarioRelativeDate, scenarioRelativeTimestamp, seededTeacherFixturesMatch, snapshotsMatch, stateMatches, teacherScenarioMatches } from '../dist/src/conversation.js';
 import { addCompletion, budgetReached, completeCost, CompletionUsageReader, emptyTotals, parseBudget, recordedSpending, sentReasoning } from '../dist/src/conversation-usage.js';
 import { continueAfterText, firstTextError, scenarioContinues, turnOutcome } from '../dist/src/conversation-turns.js';
 import { reasoningEffort } from './compaction-policy.mjs';
@@ -554,15 +554,15 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
       turnOutcomes.push(turnResult);
       stage = `turno ${index + 1}: contenuto risposta`;
       if (!responseOk) {
-        const normalized = text.toLocaleLowerCase('it-IT');
+        const normalized = lexical(text);
         const flags = [
           `storico ${historyOk ? 'conservato' : 'alterato'}`, `stato database ${stateOk ? 'conforme' : 'difforme'}`,
           `indicazioni ${current.teacherAssignments.length}`, `insegnanti ${current.teachers.length}`,
           /errore|error|failed|fallit|impossibil|unable|sorry/.test(normalized) ? 'errore segnalato' : 'nessun errore riconosciuto',
-          turn.response.contains.every((word) => normalized.includes(word.toLocaleLowerCase('it-IT'))) ? 'nomi presenti' : 'nomi mancanti',
+          turn.response.contains.every((word) => normalized.includes(lexical(word))) ? 'nomi presenti' : 'nomi mancanti',
           responseMatches(text, { contains: [], times: expectedResponse.times }) ? 'orari presenti' : 'orari mancanti',
           responseMatches(text, { contains: [], anyOf: turn.response.anyOf }) ? 'alternative presenti' : 'alternative mancanti',
-          responseMatches(text, { contains: [], excludes: turn.response.excludes }) ? 'esclusioni rispettate' : `esclusioni violate ${turn.response.excludes.map((word, index) => normalized.includes(word.toLocaleLowerCase('it-IT')) ? index + 1 : 0).filter(Boolean).join('/')}`,
+          responseMatches(text, { contains: [], excludes: turn.response.excludes }) ? 'esclusioni rispettate' : `esclusioni violate ${turn.response.excludes.map((word, index) => normalized.includes(lexical(word)) ? index + 1 : 0).filter(Boolean).join('/')}`,
           responseMatches(text, { contains: [], question: turn.response.question }) ? 'requisito domanda rispettato' : 'requisito domanda non rispettato',
           responseMatches(text, { contains: [], groups: turn.response.groups }) ? 'raggruppamenti presenti' : 'raggruppamenti mancanti',
           responseMatches(text, { contains: [], dayGroups: turn.response.dayGroups }) ? 'giorni associati' : 'associazioni giorno mancanti',

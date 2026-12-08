@@ -1164,7 +1164,7 @@
         },
         {
           "message": "Mostrami lo storico completo di Cristina Neri con date, autori e motivi.",
-          "response": { "contains": ["Cristina", "Sintetico"], "times": ["08:00"], "date": true, "anyOf": [["disattiv", "cessat", "smesso", "interrott"], ["smess", "cess", "interrott", "sospes", "termin"]] },
+          "response": { "contains": ["Cristina", "Ottavia Registrata"], "excludes": ["Operatore Sintetico"], "times": ["08:00"], "date": true, "anyOf": [["disattiv", "cessat", "smesso", "interrott"], ["smess", "cess", "interrott", "sospes", "termin"]] },
           "expected": {
             "clients": [{ "firstName": "Cristina", "lastName": "Neri", "authorPhone": "15555550102", "authorName": "Ottavia Registrata" }],
             "rules": [{ "textContains": ["Cristina"], "clients": ["Cristina Neri"], "slots": [{ "weekday": 1, "time": "08:00" }], "authorPhone": "15555550102", "authorName": "Ottavia Registrata", "deactivation": { "authorPhone": "15555550102", "authorName": "Ottavia Registrata", "reasonAnyOf": ["smess", "cess", "interrot", "sospes", "non si allena", "termin"] } }]
@@ -1200,7 +1200,7 @@
         },
         {
           "message": "Mostrami lo storico completo di Antonio Rossi con date, autori e motivi.",
-          "response": { "contains": ["Antonio", "Sintetico", "gioved", "venerd"], "times": ["09:00"], "date": true, "anyOf": [["disattiv", "sostituit", "superat"], ["camb", "sostit", "spostat", "modific", "nuov"]] },
+          "response": { "contains": ["Antonio", "Ottavia Registrata", "gioved", "venerd"], "excludes": ["Operatore Sintetico"], "times": ["09:00"], "date": true, "anyOf": [["disattiv", "sostituit", "superat"], ["camb", "sostit", "spostat", "modific", "nuov"]] },
           "expected": {
             "clients": [{ "firstName": "Antonio", "lastName": "Rossi", "authorPhone": "15555550102", "authorName": "Ottavia Registrata" }],
             "rules": [
