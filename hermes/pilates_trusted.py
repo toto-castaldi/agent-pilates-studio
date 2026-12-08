@@ -894,12 +894,12 @@ def install(events=None):
 
     # The cached session prompt can span midnight. Add the clock to the wire
     # copy for every model request, never to SQLite or the conversation history.
+    # It goes after every other message: anything variable placed earlier makes
+    # the whole history after it unusable by the provider's prompt cache.
     original_build_messages = assembly.build_api_messages
 
     def build_messages(agent, messages, **kwargs):
         api_messages, system = original_build_messages(agent, messages, **kwargs)
-        now = datetime.now(ZoneInfo('Europe/Rome')).isoformat(timespec='seconds')
-        system = (system + '\n\nData e ora correnti (Europe/Rome): ' + now).strip()
         # Native prompt redaction does not cover tool output, names or user
         # text. Remove identity and author numbers from the wire copy too.
         allowed = redaction_numbers()
@@ -907,8 +907,10 @@ def install(events=None):
         system = redact_phones(system, allowed)
         if api_messages and api_messages[0].get('role') == 'system':
             api_messages[0] = {**api_messages[0], 'content': system}
-        else:
+        elif system:
             api_messages.insert(0, {'role': 'system', 'content': system})
+        now = datetime.now(ZoneInfo('Europe/Rome')).isoformat(timespec='seconds')
+        api_messages.append({'role': 'system', 'content': 'Data e ora correnti (Europe/Rome): ' + now})
         return api_messages, system
 
     assembly.build_api_messages = build_messages
