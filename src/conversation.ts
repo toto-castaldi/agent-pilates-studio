@@ -172,7 +172,8 @@ export interface ExpectedResponse {
   counts?: { labels: string[]; value: number }[];
 }
 
-const normalized = (value: string) => value.normalize('NFC').toLocaleLowerCase('it-IT');
+// Typographic and plain apostrophes are the same character for every comparison.
+export const normalized = (value: string) => value.normalize('NFC').replace(/[‘’ʼ]/g, "'").toLocaleLowerCase('it-IT');
 const slotKey = (slot: Slot) => JSON.stringify([slot.weekday, slot.time]);
 const edgeKey = (client: string, slot: Slot) => JSON.stringify([normalized(client), slot.weekday, slot.time]);
 const weekdays = ['', 'luned', 'marted', 'mercoled', 'gioved', 'venerd', 'sabat', 'domenic'];
@@ -274,8 +275,12 @@ export function responseMatches(text: string, expected: ExpectedResponse): boole
   return (expected.times ?? []).every((time) => {
     if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) return false;
     const [hours, minutes] = time.split(':').map(Number);
+    // A whole hour may end a sentence («alle 10.»). The full stop must close the
+    // text or precede a space, after other words on the same line (a leading
+    // «10.» is a list marker) and not after the hours or day of «8:10» or «7/10».
+    const sentenceEnd = `(?<=[\\p{L}\\d][^\\n]*)(?<!\\d[:./-])(?<!\\d)0?${hours}\\.(?=[*_~)\\]"'’”»]*(?:\\s|$))`;
     const pattern = minutes === 0
-      ? new RegExp(`(^|\\D)0?${hours}(?:[:.]00(?!\\d)|(?![\\d:.]))`)
+      ? new RegExp(`(?:(?:^|\\D)0?${hours}(?:[:.]00(?!\\d)|(?![\\d:.]))|${sentenceEnd})`, 'u')
       : new RegExp(`(^|\\D)0?${hours}[:.]${String(minutes).padStart(2, '0')}(?!\\d)`);
     return pattern.test(text);
   });

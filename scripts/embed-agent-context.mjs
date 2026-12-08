@@ -21,3 +21,6 @@ const grafana = {
   entrypoint: await readFile('grafana/entrypoint.sh', 'utf8'),
 };
 await writeFile('dist/src/grafana-provisioning.js', `export const grafana = ${JSON.stringify(grafana)};\n`);
+// Conversation catalog for the in-memory checks of its expectations.
+const catalog = JSON.parse(await readFile('scenarios/basic.json', 'utf8'));
+await writeFile('dist/src/conversation-catalog.js', `export const catalog = ${JSON.stringify(catalog)};\n`);
