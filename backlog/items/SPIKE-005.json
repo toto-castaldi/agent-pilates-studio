@@ -6,7 +6,7 @@
   "module": "MOD-001",
   "type": "Spike",
   "priority": "P1",
-  "status": "In Progress",
+  "status": "Done",
   "branch": "spike/SPIKE-005-modello-thinking-economici",
   "dependencies": [
     "TEC-062"
@@ -28,10 +28,12 @@
   "acceptance_criteria": [
     "Il rapporto in docs/spikes/ risponde a: costo attuale per turno della combinazione di produzione, dalle metriche d'uso; candidati OpenRouter (modello e livello di thinking) compatibili con tool calling e finestra di contesto necessaria, con prezzi datati; esito del catalogo e costo misurato per ciascun candidato provato; combinazione raccomandata e risparmio atteso.",
     "Il riferimento è l'intero catalogo conversazionale eseguito con modello e livello di thinking attuali; ogni candidato è provato sullo stesso catalogo e sulla stessa revisione del contesto, con almeno due esecuzioni per il riferimento e per i candidati finali, registrando esiti per scenario e instabilità.",
-    "Per scegliere il prossimo modello (decisione dell'utente del 2026-12-08, che sostituisce il confronto scenario per scenario con il riferimento) gli errori del solo testo della risposta sono accettati, quelli dello stato del database no; il rapporto elenca gli uni e gli altri per candidato e i turni non verificati perché successivi a un errore.",
+    "Per scegliere il prossimo modello (decisione dell'utente del 2026-12-08, che sostituisce il confronto scenario per scenario con il riferimento) gli errori del solo testo della risposta sono accettati, quelli dello stato del database no; il rapporto elenca gli uni e gli altri per candidato e i turni non verificati perché successivi a un errore. L'utente sceglie il candidato conoscendo gli errori di database residui, da mitigare con prompt e skill negli item successivi.",
     "I costi confrontati sono quelli riportati da OpenRouter per le esecuzioni, senza stime per i dati non restituiti; il rapporto indica come sono stati raccolti.",
     "Le prove reali usano solo dati sintetici e credenziali fornite dall'utente, entro un budget di spesa concordato con l'utente prima delle esecuzioni; rapporto e log non contengono segreti, numeri o dati personali.",
     "Lo spike non modifica la configurazione di produzione, il predefinito di REQ-AGENT-002 né le istruzioni dell'agente; le raccomandazioni indicano gli item successivi per l'adozione.",
     "L'harness conversazionale permette di scegliere il livello di thinking e raccoglie i costi riportati da OpenRouter, con un tetto di spesa opzionale e senza testi o segreti nei risultati; le estensioni restano nel repository con test e documentazione."
-  ]
+  ],
+  "outcome": "Rapporto in docs/spikes/SPIKE-005-modello-thinking-economici.md. Raccomandato e scelto dall'utente openai/gpt-6.1-terra medium: -48% per turno sul catalogo rispetto a openai/gpt-6.2-sol medium, 100 prove superate su 122 contro 101 e un errore di database ciascuno, da mitigare negli item successivi. Provati anche DeepSeek, GLM, gpt-6-luna e Claude Haiku; Qwen interrotto, MiniMax e Mistral non provati su decisione dell'utente. Harness esteso con livello di thinking, costi riportati da OpenRouter e tetto di spesa, con test e documentazione. Consumo della chiave 8,80 USD su 15; gate rapido superato (130 test). Nessuna modifica a produzione, predefinito o istruzioni.",
+  "closed_at": "2026-12-08"
 }
