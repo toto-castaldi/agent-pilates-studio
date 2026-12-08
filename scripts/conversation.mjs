@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,8 @@ import { Client } from 'pg';
 import { proxyHeaders } from '../dist/src/conversation-proxy.js';
 import { runProcess } from '../dist/src/conversation-process.js';
 import { assignmentScenarioMatches, attendanceScenarioMatches, fixtureCancellationReason, fixtureRuleDeactivationReason, hasHomeChannelNotice, historyPreserved, responseMatches, scenarioLaterTime, scenarioRelativeDate, scenarioRelativeTimestamp, seededTeacherFixturesMatch, snapshotsMatch, stateMatches, teacherScenarioMatches } from '../dist/src/conversation.js';
+import { addCompletion, budgetReached, completeCost, CompletionUsageReader, emptyTotals, parseBudget, recordedSpending, sentReasoning } from '../dist/src/conversation-usage.js';
+import { reasoningEffort } from './compaction-policy.mjs';
 import { diagnoseModelRequest, diagnoseResponse } from '../dist/src/conversation-diagnostics.js';
 
 const apiKey = process.env.OPENROUTER_API_KEY?.trim();
@@ -33,6 +35,30 @@ if (!/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/.test(model)) {
   console.error('Identificativo del modello non valido.');
   process.exit(1);
 }
+let effort;
+try {
+  effort = reasoningEffort(process.env.CONVERSATION_REASONING_EFFORT);
+} catch {
+  console.error('Livello di thinking non valido.');
+  process.exit(1);
+}
+// Optional results file (one JSON line per scenario, no texts) and spending cap
+// over the costs recorded there plus this run.
+const resultsFile = process.env.CONVERSATION_RESULTS || null;
+let budget;
+const recordedCost = async () => resultsFile ? recordedSpending(await readFile(resultsFile, 'utf8').catch((error) => { if (error.code === 'ENOENT') return ''; throw error; })) : 0;
+let recorded;
+try {
+  budget = parseBudget(process.env.CONVERSATION_BUDGET_USD);
+  recorded = await recordedCost();
+} catch {
+  console.error('Budget o file dei risultati non valido.');
+  process.exit(1);
+}
+const runId = randomBytes(4).toString('hex');
+const runTotals = { scenarios: 0, ok: 0, turns: 0, cost: 0, requests: 0, unreported: 0 };
+let budgetStopped = false;
+let creditStopped = false;
 let interrupted = false;
 process.on('SIGINT', () => { interrupted = true; });
 process.on('SIGTERM', () => { interrupted = true; });
@@ -51,6 +77,13 @@ if (selectedId && !catalog.scenarios.some((scenario) => scenario.id === selected
 }
 for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.id === selectedId)) {
   if (interrupted) { failed = true; break; }
+  // Without a results file the spending of this run is kept in memory only.
+  try { recorded = resultsFile ? await recordedCost() : runTotals.cost; } catch {
+    console.error('File dei risultati non valido.');
+    failed = true;
+    break;
+  }
+  if (budgetReached(budget, recorded, 0)) { budgetStopped = true; failed = true; break; }
   if (!/^[a-z0-9-]{1,80}$/.test(scenario.id) || !/^1555555\d{4}$/.test(scenario.sender)
       || !Array.isArray(scenario.turns) || !scenario.turns.length
       || scenario.initial?.clients?.length !== 0 || scenario.initial?.rules?.length !== 0) {
@@ -86,13 +119,20 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
     'whatsapp-phone-number-id': '123456789012345',
   };
   const override = join(directory, 'override.yaml');
-  const env = { ...safeEnv, COMPOSE_ENV_FILES: '/dev/null', SECRETS_DIR: directory, POSTGRES_PORT: '0', WHATSAPP_WEBHOOK_PORT: '0', WHATSAPP_WEBHOOK_PATH: '/whatsapp/webhook', PILATES_MODEL: model };
+  const env = { ...safeEnv, COMPOSE_ENV_FILES: '/dev/null', SECRETS_DIR: directory, POSTGRES_PORT: '0', WHATSAPP_WEBHOOK_PORT: '0', WHATSAPP_WEBHOOK_PATH: '/whatsapp/webhook', PILATES_MODEL: model, PILATES_REASONING_EFFORT: effort };
   const compose = (...args) => execFileSync('docker', ['compose', '-p', project, '-f', 'compose.yaml', '-f', override, ...args], { env, encoding: 'utf8', stdio: 'pipe', timeout: 240_000 });
   let client;
   let broker;
   let proxy;
   const proxyStats = { requests: 0, denied: 0, completed: 0, failures: 0, status: 0 };
   let diagnosticModelEvents = [];
+  const totals = emptyTotals();
+  let inFlight = 0;
+  let turnsRun = 0;
+  const httpErrors = [];
+  let outcome = 'infrastructure';
+  let databaseOk = null;
+  const startedAt = Date.now();
   let stage = 'preparazione';
   let cleanupFailed = false;
   let composeReady = false;
@@ -101,7 +141,9 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
     await writeFile(join(directory, 'config.yaml'), (await readFile('hermes/config.yaml', 'utf8')).replace('\ndisplay:\n', '\ndisplay:\n  tool_progress: off\n'));
     const socketDirectory = join(directory, 'socket');
     await mkdir(socketDirectory, { mode: 0o700 });
-    await writeFile(override, `services:\n  model-proxy:\n    image: ${project}-hermes\n    entrypoint: ["/opt/hermes/.venv/bin/python", "/model_proxy.py"]\n    volumes:\n      - ${JSON.stringify(`${resolve('scenarios/model_proxy.py')}:/model_proxy.py:ro`)}\n      - ${JSON.stringify(`${socketDirectory}:/run/host-proxy:ro`)}\n    logging:\n      driver: none\n  meta-stub:\n    image: ${project}-hermes\n    entrypoint: ["/opt/hermes/.venv/bin/python", "/meta_stub.py"]\n    volumes:\n      - ${JSON.stringify(`${resolve('scenarios/meta_stub.py')}:/meta_stub.py:ro`)}\n    logging:\n      driver: none\n  hermes:\n    environment:\n      OPENROUTER_BASE_URL: http://model-proxy:8089/api/v1\n      NO_PROXY: model-proxy,meta-stub,localhost,127.0.0.1\n    volumes:\n      - ${JSON.stringify(`${resolve('scenarios/gateway-launcher.sh')}:/opt/hermes/libexec/hermes:ro`)}\n      - ${JSON.stringify(`${join(directory, 'config.yaml')}:/opt/data/config.yaml:ro`)}\n`);
+    // Hermes sends the reasoning level only to openrouter.ai hosts: inside the
+    // project network the relay answers to a subdomain of it.
+    await writeFile(override, `services:\n  model-proxy:\n    image: ${project}-hermes\n    entrypoint: ["/opt/hermes/.venv/bin/python", "/model_proxy.py"]\n    volumes:\n      - ${JSON.stringify(`${resolve('scenarios/model_proxy.py')}:/model_proxy.py:ro`)}\n      - ${JSON.stringify(`${socketDirectory}:/run/host-proxy:ro`)}\n    logging:\n      driver: none\n    networks:\n      default:\n        aliases: [relay.openrouter.ai]\n  meta-stub:\n    image: ${project}-hermes\n    entrypoint: ["/opt/hermes/.venv/bin/python", "/meta_stub.py"]\n    volumes:\n      - ${JSON.stringify(`${resolve('scenarios/meta_stub.py')}:/meta_stub.py:ro`)}\n    logging:\n      driver: none\n  hermes:\n    environment:\n      OPENROUTER_BASE_URL: http://relay.openrouter.ai:8089/api/v1\n      NO_PROXY: relay.openrouter.ai,model-proxy,meta-stub,localhost,127.0.0.1\n    volumes:\n      - ${JSON.stringify(`${resolve('scenarios/gateway-launcher.sh')}:/opt/hermes/libexec/hermes:ro`)}\n      - ${JSON.stringify(`${join(directory, 'config.yaml')}:/opt/data/config.yaml:ro`)}\n`);
     composeReady = true;
     stage = 'costruzione immagine';
     compose('build', 'hermes');
@@ -129,6 +171,22 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
         outgoing.writeHead(403).end();
         return;
       }
+      const completion = incoming.method === 'POST';
+      if (completion && (budgetStopped || budgetReached(budget, recorded, totals.reportedCost))) {
+        budgetStopped = true;
+        outgoing.writeHead(402).end();
+        return;
+      }
+      // Each admitted completion is counted exactly once; an HTTP error is not a
+      // generation, an interrupted response has no reported cost.
+      let counted = !completion;
+      if (completion) inFlight++;
+      const account = (usage, generated = true) => {
+        if (counted) return;
+        counted = true;
+        inFlight--;
+        if (generated) addCompletion(totals, usage);
+      };
       const upstream = httpsRequest({ hostname: 'openrouter.ai', port: 443, path: incoming.url, method: incoming.method, headers, timeout: 120_000 }, (response) => {
         proxyStats.completed++;
         proxyStats.status = response.statusCode || 0;
@@ -136,18 +194,30 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
         delete responseHeaders.connection;
         delete responseHeaders['transfer-encoding'];
         outgoing.writeHead(response.statusCode || 502, responseHeaders);
+        if (completion && (response.statusCode || 502) >= 400) httpErrors.push(response.statusCode || 502);
+        // The account has no credit left: stop instead of recording false failures.
+        if (completion && response.statusCode === 402) { creditStopped = true; interrupted = true; }
+        if ((response.statusCode || 502) >= 400) account(null, false);
+        else if (completion) {
+          const reader = new CompletionUsageReader(/event-stream/.test(response.headers['content-type'] ?? ''));
+          response.on('data', (chunk) => reader.push(chunk));
+          response.on('close', () => account(reader.end()));
+        }
         response.pipe(outgoing);
       });
       upstream.on('timeout', () => upstream.destroy());
-      upstream.on('error', () => { proxyStats.failures++; if (!outgoing.headersSent) outgoing.writeHead(502); outgoing.end(); });
+      upstream.on('error', () => { account(null); proxyStats.failures++; if (!outgoing.headersSent) outgoing.writeHead(502); outgoing.end(); });
       incoming.on('error', () => upstream.destroy());
-      if (diagnostics && incoming.method === 'POST') {
+      upstream.on('close', () => { if (!upstream.res) account(null); });
+      if (completion) {
         let chunks = []; let size = 0;
         incoming.on('data', (chunk) => { size += chunk.length; if (size <= 4_000_000) chunks.push(chunk); else chunks = []; });
         incoming.on('end', () => {
           try {
             const request = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-            if (Array.isArray(request.tools) && request.tools.length) diagnosticModelEvents = diagnoseModelRequest(request);
+            const sent = sentReasoning(request);
+            if (sent && !totals.efforts.includes(sent)) totals.efforts.push(sent);
+            if (diagnostics && Array.isArray(request.tools) && request.tools.length) diagnosticModelEvents = diagnoseModelRequest(request);
           } catch { /* diagnostics never affect relay delivery or echo a payload */ }
           chunks = [];
         });
@@ -433,9 +503,12 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
       } }] }] });
       const signature = `sha256=${createHmac('sha256', secrets['whatsapp-app-secret']).update(payload).digest('hex')}`;
       stage = `turno ${index + 1}: webhook`;
+      turnsRun++;
       const response = await fetch(gateway, { method: 'POST', body: payload, headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': signature }, signal: AbortSignal.timeout(15_000) });
       if (response.status !== 200) throw new Error('webhook');
       stage = `turno ${index + 1}: attesa risposta`;
+      outcome = 'timeout';
+      databaseOk = null;
       let incoming;
       for (let i = 0; i < 180 && !interrupted; i++) {
         const entries = await (await fetch(observations, { signal: AbortSignal.timeout(15_000) })).json();
@@ -461,6 +534,7 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
       // Always evaluate the database, including when a lexical response check
       // fails. Diagnostics contain only booleans and synthetic record counts.
       stage = `turno ${index + 1}: lettura database`;
+      outcome = 'infrastructure';
       const current = await snapshot();
       if (diagnostics) {
         console.error(`Diagnostica mirata turno ${index + 1}: ${JSON.stringify({ model: diagnosticModelEvents, response: diagnoseResponse(text, expectedResponse) })}`);
@@ -470,7 +544,9 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
         : turn.teacherExpected ? teacherScenarioMatches(current, turn.teacherExpected, scenario.sender, registeredName)
           : attendanceExpected ? !!seededSnapshot && attendanceScenarioMatches(seededSnapshot, current, attendanceExpected)
             : turn.unchanged ? !!seededSnapshot && snapshotsMatch(seededSnapshot, current) : stateMatches(current, turn.expected);
+      databaseOk = historyOk && stateOk;
       stage = `turno ${index + 1}: contenuto risposta`;
+      outcome = 'response';
       if (!responseMatches(text, expectedResponse)) {
         const normalized = text.toLocaleLowerCase('it-IT');
         const flags = [
@@ -536,8 +612,10 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
         throw new Error('response mismatch');
       }
       stage = `turno ${index + 1}: aggregazione SQL`;
+      outcome = 'aggregate';
       if (turn.sqlAggregate && await aggregateCount() <= aggregatesBefore) throw new Error('no aggregate query');
       stage = `turno ${index + 1}: stato database`;
+      outcome = 'database';
       if (!historyOk || !stateOk) {
         const assignments = current.teacherAssignments;
         console.error(`Indicazioni sintetiche: totali ${assignments.length}, valide ${assignments.filter((row) => !row.cancelledAt).length}, annullate ${assignments.filter((row) => row.cancelledAt).length}.`);
@@ -547,7 +625,9 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
         throw new Error('database mismatch');
       }
       previous = current;
+      outcome = 'infrastructure';
     }
+    outcome = 'ok';
     console.log(`${scenario.id}: OK`);
   } catch (error) {
     failed = true;
@@ -567,6 +647,8 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
     console.error(`${scenario.id}: ERRORE (${stage}); nessun dettaglio sensibile viene stampato.`);
     console.error(`Proxy OpenRouter: richieste ${proxyStats.requests}, rifiutate ${proxyStats.denied}, risposte ${proxyStats.completed}, errori ${proxyStats.failures}, ultimo HTTP ${proxyStats.status}.`);
   } finally {
+    // Let auxiliary requests such as the title finish and report their cost.
+    for (let i = 0; i < 20 && inFlight > 0 && !interrupted; i++) await delay(1000);
     if (client) await client.end().catch(() => { cleanupFailed = true; });
     if (broker) await broker.end().catch(() => { cleanupFailed = true; });
     if (proxy?.listening) await new Promise((resolveClose) => proxy.close((error) => { if (error) cleanupFailed = true; resolveClose(); }));
@@ -587,8 +669,33 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
       failed = true;
       console.error(`${scenario.id}: pulizia incompleta; controllare le risorse Docker del progetto ${project}.`);
     }
+    // Requests cut off by the teardown stay without a reported cost.
+    totals.unreported += inFlight;
+    totals.requests += inFlight;
+    if (outcome !== 'ok' && (interrupted || budgetStopped)) outcome = budgetStopped ? 'budget' : creditStopped ? 'credit' : 'interrupted';
+    runTotals.scenarios++;
+    if (outcome === 'ok') runTotals.ok++;
+    runTotals.turns += turnsRun;
+    runTotals.cost += totals.reportedCost;
+    runTotals.requests += totals.requests;
+    runTotals.unreported += totals.unreported;
+    if (resultsFile) {
+      const line = { run: runId, startedAt: new Date(startedAt).toISOString(), seconds: Math.round((Date.now() - startedAt) / 1000), model, effort,
+        scenario: scenario.id, outcome, stage, databaseOk, turns: scenario.turns.length, turnsRun, httpErrors, cost: completeCost(totals), usage: totals };
+      await appendFile(resultsFile, `${JSON.stringify(line)}\n`, { mode: 0o600 }).catch(() => {
+        failed = true;
+        interrupted = true;
+        console.error('Risultati non registrati: prova interrotta.');
+      });
+    }
   }
 }
+console.log(`Modello ${model}, thinking ${effort}: scenari superati ${runTotals.ok}/${runTotals.scenarios}, turni ${runTotals.turns}, richieste ${runTotals.requests}, costo riportato da OpenRouter ${runTotals.cost.toFixed(6)} USD${runTotals.unreported ? ` (parziale: ${runTotals.unreported} richieste senza costo riportato)` : ''}.`);
+if (budgetStopped) {
+  failed = true;
+  console.error('Budget raggiunto: prova fermata.');
+}
+if (creditStopped) console.error('Credito OpenRouter insufficiente (HTTP 402): prova fermata.');
 if (interrupted) {
   failed = true;
   console.error('Prova interrotta.');
