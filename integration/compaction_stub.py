@@ -37,9 +37,17 @@ async def control(request):
     return web.json_response(state)
 
 
+def split_clock(messages):
+    """Conversation without the trailing clock message, and the clock text if present."""
+    last = messages[-1] if messages else {}
+    if last.get('role') == 'system' and str(last.get('content', '')).startswith('Data e ora correnti (Europe/Rome): '):
+        return messages[:-1], last['content']
+    return messages, None
+
+
 async def chat(request):
     body = await request.json()
-    messages = body.get('messages', [])
+    messages, clock = split_clock(body.get('messages', []))
     joined = '\n'.join(text(item.get('content')) for item in messages)
     tools = body.get('tools') or []
     size = sum(len(text(item.get('content'))) for item in messages) + len(json.dumps(tools))
@@ -68,7 +76,8 @@ async def chat(request):
         'current': [m for m in MARKER.findall(last_user) if m == m.upper()],
         'summary_in_context': 'synthetic-summary' in joined.lower(),
         'soul': 'Assistente dello studio Pilates' in joined,
-        'clock': 'Data e ora correnti (Europe/Rome):' in joined,
+        # Last message only: never in the history, the summary or the session prompt.
+        'clock': clock is not None and 'Data e ora correnti (Europe/Rome):' not in joined,
     })
     if kind != 'turn' and state['fail_summary']:
         return web.json_response({'error': {'message': 'synthetic summary failure', 'code': 503}}, status=503)

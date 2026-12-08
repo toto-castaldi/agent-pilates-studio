@@ -28,7 +28,7 @@ sudo install -d -m 0700 -o "$USER" -g "$USER" /opt/agent-pilates-prod
 ops init
 ```
 
-`init` crea `prod.env` (porte `55433`, `18190` e `13100` per Grafana, solo loopback), le directory e i segreti interni, compreso `db-grafana`, senza sovrascrivere quelli presenti. Elenca poi i file da fornire in `secrets/`, con permessi `0600`: `openrouter-key`, `whatsapp-access-token`, `whatsapp-app-secret`, `whatsapp-verify-token`, `whatsapp-manager-phone`, `whatsapp-phone-number-id`, `grafana-admin-password` (password dell'utente `admin` di Grafana, una riga di almeno 16 caratteri stampabili senza spazi). Non inserire valori reali in comandi, chat o log. Conservare a parte, in forma cifrata, una copia di `secrets/` e `prod.env`: il backup non li include. Oltre a porte (`POSTGRES_PORT`, `WHATSAPP_WEBHOOK_PORT`, `GRAFANA_PORT`, quest'ultima `13100` se assente) e percorso del webhook, `prod.env` accetta soltanto `PILATES_MODEL`, `PILATES_IDLE_COMPACT_SECONDS` e `PILATES_REASONING_EFFORT` (livello di thinking, predefinito `medium`); dopo averli cambiati, `update` verso la release in esercizio li applica ricreando il gateway.
+`init` crea `prod.env` (porte `55433`, `18190` e `13100` per Grafana, solo loopback, e un esempio commentato di `GRAFANA_TAILSCALE_ADDRESS`), le directory e i segreti interni, compreso `db-grafana`, senza sovrascrivere quelli presenti. Elenca poi i file da fornire in `secrets/`, con permessi `0600`: `openrouter-key`, `whatsapp-access-token`, `whatsapp-app-secret`, `whatsapp-verify-token`, `whatsapp-manager-phone`, `whatsapp-phone-number-id`, `grafana-admin-password` (password dell'utente `admin` di Grafana, una riga di almeno 16 caratteri stampabili senza spazi). Non inserire valori reali in comandi, chat o log. Conservare a parte, in forma cifrata, una copia di `secrets/` e `prod.env`: il backup non li include. Oltre a porte (`POSTGRES_PORT`, `WHATSAPP_WEBHOOK_PORT`, `GRAFANA_PORT`, quest'ultima `13100` se assente) e percorso del webhook, `prod.env` accetta soltanto `GRAFANA_TAILSCALE_ADDRESS` ([accesso dalla rete Tailscale](#accesso-dalla-rete-tailscale)), `PILATES_MODEL`, `PILATES_IDLE_COMPACT_SECONDS` e `PILATES_REASONING_EFFORT` (livello di thinking, predefinito `medium`); dopo averli cambiati, `update` verso la release in esercizio li applica ricreando il gateway.
 
 ```bash
 ops install "$COMMIT"
@@ -278,6 +278,18 @@ La consultazione in `psql` può mostrare dati sensibili nel terminale e nella su
 
 Dalle release che includono BUG-004 il gateway non usa mount `type: image`: dopo un riavvio di `jarvis` Docker riavvia da solo, con `unless-stopped`, gli stessi container PostgreSQL, broker e gateway, sulla stessa release e con gli stessi volumi. Non servono comandi né automatismi sul server (unità systemd, `@reboot`). Verificato con un riavvio reale il 2026-11-25 sulla release `ce55d7f` ([evidenze](TEC-053-prove.md)).
 
+### Grafana con l'indirizzo Tailscale
+
+Con `GRAFANA_TAILSCALE_ADDRESS` configurata, se Docker parte prima che Tailscale abbia assegnato l'indirizzo, Grafana resta `Exited` con `cannot assign requested address` e Docker non ritenta: non risponde nemmeno su loopback. PostgreSQL, broker e gateway ripartono normalmente. Ripristino, quando `tailscale ip -4` mostra l'indirizzo:
+
+```bash
+docker network connect agent-pilates-prod_default agent-pilates-prod-grafana-1 &&
+docker start agent-pilates-prod-grafana-1
+docker port agent-pilates-prod-grafana-1   # loopback e indirizzo Tailscale
+```
+
+Il primo comando è necessario: dopo l'avvio fallito Docker scollega il container dalla rete Compose, e il solo `docker start` lo riporterebbe `healthy` ma senza rete né porte. Se è già stato avviato così, prima fermarlo con `docker stop agent-pilates-prod-grafana-1`. Il comportamento è verificato in Docker-in-Docker, non ancora con un riavvio reale di `jarvis` ([esiti](TEC-061-prove.md#esiti-del-2026-12-07)): al primo riavvio in presenza con l'indirizzo configurato seguire il passo 3 di quel documento e registrarvi l'esito. Non servono `update` né altri riavvii, e non si aggiungono automatismi sul server.
+
 ### Ripristino manuale per le release precedenti
 
 Con una release precedente il gateway resta `Exited (128)` e `docker inspect` riporta `cannot access path /var/lib/docker/rootfs/overlayfs/<id>/opt/pilates/release/...`; PostgreSQL e broker ripartono. Il solo ripristino è rieseguire il launcher **sulla release in esercizio**, che ricrea i servizi (con backup quiescente e interruzione dei turni come ogni aggiornamento):
@@ -307,13 +319,31 @@ L'esito atteso è `running healthy` con errore vuoto. Se il gateway è fermo, ap
 
 ## Dashboard delle metriche d'uso
 
-Grafana è avviato da `install`, `update` e `rollback` dopo il gateway, solo su `127.0.0.1:13100` (`GRAFANA_PORT`). Il tunnel Cloudflare e l'hostname pubblico non vanno modificati: continuano a instradare solo `/whatsapp/webhook`. Dal portatile:
+Grafana è avviato da `install`, `update` e `rollback` dopo il gateway, su `127.0.0.1:13100` (`GRAFANA_PORT`) e sull'eventuale indirizzo Tailscale. Il tunnel Cloudflare e l'hostname pubblico non vanno modificati: continuano a instradare solo `/whatsapp/webhook`. Dal portatile:
 
 ```bash
 ssh -N -L 13100:127.0.0.1:13100 jarvis
 ```
 
 Poi aprire `http://127.0.0.1:13100` e accedere come `admin` con la password di `secrets/grafana-admin-password`. La dashboard è descritta nel [README](../../README.md#dashboard-grafana-delle-metriche-duso); sorgente dati e dashboard vengono dall'immagine, e ciò che si crea dall'interfaccia si perde alla ricreazione del servizio, a ogni `update`.
+
+### Accesso dalla rete Tailscale
+
+Per aprire Grafana dai dispositivi della tailnet senza tunnel SSH, `prod.env` accetta l'indirizzo IPv4 Tailscale del server (`tailscale ip -4` su `jarvis`); esempio con un valore sintetico:
+
+```ini
+POSTGRES_PORT=55433
+WHATSAPP_WEBHOOK_PORT=18190
+GRAFANA_PORT=13100
+WHATSAPP_WEBHOOK_PATH=/whatsapp/webhook
+GRAFANA_TAILSCALE_ADDRESS=100.64.0.10
+```
+
+1. Serve una release che includa TEC-061. Le immagini `ops` precedenti rifiutano la chiave, **anche nel backup a caldo pianificato**: prima aggiornare a quella release, poi aggiungere la chiave.
+2. Applicarla con `~/update-agent-pilates.sh "$(cat /opt/agent-pilates-prod/state/release)"` (interrompe i turni in corso, come ogni aggiornamento).
+3. Dal portatile aprire `http://<nome MagicDNS di jarvis>:13100` e accedere come `admin`. `http://127.0.0.1:13100` su `jarvis`, e quindi il tunnel SSH, resta disponibile.
+
+Sono ammessi solo indirizzi di `100.64.0.0/10`; un valore diverso, o un indirizzo assente dal server (ad esempio con Tailscale fermo), ferma `install`, `update` e `rollback` prima di toccare i servizi. Per tornare al solo loopback togliere la chiave e ripetere il passo 2. Prima di un `rollback` a una release precedente a TEC-061 togliere la chiave. Non annotare indirizzo o nome reali nel repository.
 
 **Prima release con Grafana su un'installazione esistente.** Prima di `update` creare privatamente `secrets/grafana-admin-password` (`0600`, una riga di almeno 16 caratteri stampabili senza spazi), senza inserire il valore in comandi o chat; senza di esso `update`, anche dal launcher, si ferma prima di Docker con un messaggio fisso. `secrets/db-grafana` non va preparato: se manca, `install`, `update` e `rollback` lo generano privatamente prima dei controlli, senza toccare gli altri segreti (anche `ops init` lo crea). `prod.env` può restare invariato: la porta predefinita è `13100`.
 

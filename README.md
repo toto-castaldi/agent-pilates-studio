@@ -336,7 +336,7 @@ Per ogni messaggio WhatsApp autenticato gestito dal gateway il database registra
 
 ### Dashboard Grafana delle metriche d'uso
 
-Grafana (13.3.1, immagine `grafana` del progetto) mostra gli eventi della sezione precedente, in sviluppo e in produzione. `start:local` e la procedura di produzione la ricreano per ultima e ne attendono la salute. Ascolta solo su `127.0.0.1` (`GRAFANA_PORT`, predefinita `13000` in sviluppo e `13100` in produzione): non è raggiungibile dall'hostname pubblico, che continua a instradare solo il webhook. Da un portatile si apre un tunnel SSH verso il server e si visita l'indirizzo locale:
+Grafana (13.3.1, immagine `grafana` del progetto) mostra gli eventi della sezione precedente, in sviluppo e in produzione. `start:local` e la procedura di produzione la ricreano per ultima e ne attendono la salute. Ascolta su `127.0.0.1` (`GRAFANA_PORT`, predefinita `13000` in sviluppo e `13100` in produzione) e, solo in produzione e se configurato `GRAFANA_TAILSCALE_ADDRESS` in `prod.env`, sull'indirizzo Tailscale del server, dove si apre senza tunnel da un dispositivo della tailnet ([procedura](docs/operations/TEC-035-produzione.md#accesso-dalla-rete-tailscale)): non è raggiungibile dall'hostname pubblico, che continua a instradare solo il webhook. Altrimenti da un portatile si apre un tunnel SSH verso il server e si visita l'indirizzo locale:
 
 ```bash
 ssh -N -L 13100:127.0.0.1:13100 jarvis   # produzione; per lo sviluppo usare la porta di GRAFANA_PORT

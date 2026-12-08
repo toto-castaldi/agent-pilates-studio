@@ -45,9 +45,17 @@ def tool_call(index, name, query):
             'function': {'name': name, 'arguments': json.dumps({'query': query})}}
 
 
+def split_clock(messages):
+    """Conversation without the trailing clock message, and the clock text if present."""
+    last = messages[-1] if messages else {}
+    if last.get('role') == 'system' and str(last.get('content', '')).startswith('Data e ora correnti (Europe/Rome): '):
+        return messages[:-1], last['content']
+    return messages, None
+
+
 async def chat(request):
     body = await request.json()
-    messages = body.get('messages', [])
+    messages, _ = split_clock(body.get('messages', []))
     joined = '\n'.join(text(item.get('content')) for item in messages)
     tools = body.get('tools') or []
     size = sum(len(text(item.get('content'))) for item in messages) + len(json.dumps(tools))

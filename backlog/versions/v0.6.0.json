@@ -4,6 +4,7 @@
   "state": "Open",
   "scope_changes": [
     "2026-12-05: Aggiunto l'accesso diretto a Grafana di produzione dalla rete Tailscale dell'operatore (REQ-OPS-012), concordato il 2026-12-05.",
-    "2026-12-05: Aggiunto SPIKE-005: ricerca con prove conversazionali reali di modello e livello di thinking più economici con qualità sufficiente (REQ-AGENT-002, REQ-NFR-006), concordato il 2026-12-05."
+    "2026-12-05: Aggiunto SPIKE-005: ricerca con prove conversazionali reali di modello e livello di thinking più economici con qualità sufficiente (REQ-AGENT-002, REQ-NFR-006), concordato il 2026-12-05.",
+    "2026-12-07: aggiunto TEC-062 (P0), cache del prompt, concordato con l'utente; precede la ripresa di SPIKE-005."
   ]
 }

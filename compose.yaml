@@ -132,7 +132,8 @@ services:
       start_period: 45s
     restart: unless-stopped
 
-  # Usage metrics dashboard (US-020): loopback only, reached with ssh -L; the
+  # Usage metrics dashboard (US-020): loopback only, reached with ssh -L;
+  # production may add its Tailscale address (compose.tailscale.yaml); the
   # public hostname routes only the webhook. No volume: provisioning comes from
   # the image and changes made in the interface do not survive recreation.
   grafana:

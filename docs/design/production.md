@@ -2,7 +2,7 @@
 
 ## Ambienti
 
-I due ambienti (REQ-OPS-004) usano lo stesso `compose.yaml`. Lo sviluppo mantiene il progetto Compose predefinito del repository; la produzione usa il progetto esplicito `agent-pilates-prod` su `jarvis`, con configurazione e segreti fuori dal checkout e porte loopback distinte. `PILATES_VOLUME_PREFIX` determina insieme i nomi dei volumi PostgreSQL e Hermes; se non è impostato vale il nome del progetto, conservando i volumi esistenti. `start:local` verifica la configurazione risolta da Compose e rifiuta progetto e volumi di produzione; `restore.sh` ignora il prefisso ereditato per non puntare ai volumi di un altro ambiente.
+I due ambienti (REQ-OPS-004) usano lo stesso `compose.yaml`. Lo sviluppo mantiene il progetto Compose predefinito del repository; la produzione usa il progetto esplicito `agent-pilates-prod` su `jarvis`, con configurazione e segreti fuori dal checkout e porte loopback distinte; la sola porta di Grafana può essere pubblicata anche sull'indirizzo Tailscale del server (`usage-metrics`). `PILATES_VOLUME_PREFIX` determina insieme i nomi dei volumi PostgreSQL e Hermes; se non è impostato vale il nome del progetto, conservando i volumi esistenti. `start:local` verifica la configurazione risolta da Compose e rifiuta progetto e volumi di produzione; `restore.sh` ignora il prefisso ereditato per non puntare ai volumi di un altro ambiente.
 
 ## Immagini
 
@@ -10,7 +10,7 @@ Le immagini `hermes`, `postgres`, `migrator`, `ops` e `grafana` sono costruite d
 
 ## Riavvio del server
 
-Dopo un riavvio di `jarvis` Docker riavvia con `unless-stopped` gli stessi container PostgreSQL, broker, gateway e Grafana (`usage-metrics`), sulla stessa release e con gli stessi volumi, senza comandi dell'operatore e senza automatismi propri del progetto sul server (nessuna unità systemd o voce `@reboot`). Il ripristino manuale per le release con i mount `type: image` è nella [procedura](../operations/TEC-035-produzione.md#riavvio-del-server).
+Dopo un riavvio di `jarvis` Docker riavvia con `unless-stopped` gli stessi container PostgreSQL, broker, gateway e Grafana (`usage-metrics`), sulla stessa release e con gli stessi volumi, senza comandi dell'operatore e senza automatismi propri del progetto sul server (nessuna unità systemd o voce `@reboot`). Fa eccezione Grafana quando è configurato l'indirizzo Tailscale: se Docker parte prima che l'interfaccia abbia l'indirizzo, il suo container resta `exited` con `cannot assign requested address` e l'operatore lo ricollega alla rete Compose e lo avvia a mano (Docker lo scollega dopo l'avvio fallito); gli altri servizi non ne dipendono. Per lo stesso motivo `install`, `update` e `rollback` verificano che l'indirizzo esista sul server, con un container temporaneo dell'immagine `ops` sulla rete dell'host, prima di fermare gateway e broker. Il ripristino manuale per le release con i mount `type: image` è nella [procedura](../operations/TEC-035-produzione.md#riavvio-del-server).
 
 ## Condizione di pronto
 

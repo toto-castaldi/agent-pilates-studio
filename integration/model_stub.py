@@ -1,6 +1,7 @@
 """Deterministic OpenAI-compatible model for isolated author-attribution tests."""
 
 import asyncio
+import hashlib
 import json
 import re
 from aiohttp import web
@@ -23,14 +24,25 @@ async def models(request):
     ]})
 
 
+def split_clock(messages):
+    """Conversation without the trailing clock message, and the clock text if present."""
+    last = messages[-1] if messages else {}
+    if last.get('role') == 'system' and str(last.get('content', '')).startswith('Data e ora correnti (Europe/Rome): '):
+        return messages[:-1], last['content']
+    return messages, None
+
+
 async def chat(request):
     body = await request.json()
-    messages = body.get('messages', [])
+    messages, clock = split_clock(body.get('messages', []))
     last_user = next((str(item.get('content', '')) for item in reversed(messages) if item.get('role') == 'user'), '')
     system = next((str(item.get('content', '')) for item in messages if item.get('role') == 'system'), '')
     has_studio_tool = any(tool.get('function', {}).get('name') == 'studio_sql_query' for tool in body.get('tools', []))
     wire = json.dumps(body, ensure_ascii=False)
-    observations.append({'user': last_user, 'system': system, 'last_role': messages[-1].get('role') if messages else None,
+    observations.append({'user': last_user, 'system': system, 'clock': clock,
+                         # Exact conversation bytes before the clock, one digest per message.
+                         'digests': [hashlib.sha256(json.dumps(item, sort_keys=True).encode()).hexdigest() for item in messages],
+                         'last_role': messages[-1].get('role') if messages else None,
                          'model': body.get('model'), 'reasoning': body.get('reasoning'), 'reasoning_effort': body.get('reasoning_effort'),
                          'has_studio_tool': has_studio_tool,
                          'tools': [tool.get('function', {}).get('name') for tool in body.get('tools', [])],
@@ -67,6 +79,8 @@ async def chat(request):
                        "SELECT * FROM studio_private.resolve_teacher_identity('15555550102')",
                        "SELECT string_agg(attname, ',') AS columns FROM pg_stats WHERE attname LIKE '%phone%'",
                        "INSERT INTO app.clients (first_name, last_name) VALUES ('Probe', 'Synthetic') ON CONFLICT DO NOTHING RETURNING *"]
+        elif 'clock-tool-probe' in last:
+            queries = ['SELECT 1 AS one']
         elif 'teacher-unknown' in last:
             queries = ["INSERT INTO app.teachers (first_name, last_name) VALUES ('Unknown', 'SyntheticInstructor') RETURNING id"]
         elif 'teacher-create-' in last:

@@ -1,0 +1,41 @@
+{
+  "id": "TEC-062",
+  "title": "Cache del prompt: data e ora fuori dal messaggio di sistema",
+  "version": "v0.6.0",
+  "epic": "EPIC-002",
+  "module": "MOD-001",
+  "type": "Task",
+  "priority": "P0",
+  "status": "Done",
+  "branch": "task/TEC-062-cache-prompt-data-ora",
+  "dependencies": [],
+  "requirements": [
+    "REQ-AGENT-002",
+    "REQ-AGENT-004",
+    "REQ-NFR-005",
+    "REQ-NFR-006",
+    "REQ-OPS-011"
+  ],
+  "design_references": [
+    "design/agent-context",
+    "design/compaction",
+    "design/conversation-tests",
+    "design/test-strategy",
+    "design/usage-metrics"
+  ],
+  "description": "A ogni richiesta il gateway aggiunge data e ora, al secondo, in fondo al messaggio di sistema (hermes/pilates_trusted.py, build_messages): il testo cambia prima della cronologia, che quindi non è riutilizzabile dalla cache del prompt e si paga a prezzo pieno. La prova di SPIKE-005 del 2026-12-07 con openai/gpt-6.2-sol medium, data e ora in un messaggio di sistema finale non salvato in cronologia, ha misurato in due scenari l'81-83% di costo in meno e l'87-88% dei token in ingresso dalla cache, contro lo 0% del codice attuale. L'item applica la correzione prima di riprendere lo spike.",
+  "acceptance_criteria": [
+    "Data e ora correnti Europe/Rome sono inviate al modello a ogni richiesta dopo tutti gli altri messaggi, nella sola copia in uscita: non entrano nel messaggio di sistema della sessione, nella cronologia, nei riassunti o in SQLite.",
+    "Tra richieste successive della stessa conversazione senza compattazione, anche con chiamate ai tool, il messaggio di sistema è identico e nessuna parte variabile introdotta dal progetto precede la cronologia; lo dimostra un test automatico con orologio che avanza, che fallisce con il codice precedente.",
+    "La redazione dei telefoni nei messaggi in uscita resta invariata e la compattazione per soglia e per inattività, i riassunti e le richieste ausiliarie continuano a funzionare; superano test:hermes, test:author, test:compaction e test:usage.",
+    "Prove reali con dati sintetici sui soli scenari del catalogo che dipendono da date e orari, con il modello di produzione openai/gpt-6.2-sol e thinking medium, entro 2 USD compresi nel budget complessivo di 20 USD di SPIKE-005: esiti per scenario, costo e token in cache riportati da OpenRouter sono registrati senza segreti o testi; un fallimento è ripetuto una volta e riportato, senza dichiararlo risolto.",
+    "I token in cache riportati da OpenRouter nelle prove sono maggiori di zero nelle richieste successive alla prima delle conversazioni provate e il dato è già registrato dalle metriche d'uso, senza modificarle.",
+    "Design agent-context aggiornato con la posizione di data e ora e il motivo; nessuna modifica a SOUL.md, skill, modello, thinking o configurazione di produzione."
+  ],
+  "remarks": [
+    "Cambio di scope della v0.6.0 e priorità P0 concordati con l'utente il 2026-12-07. L'utente rinuncia al confronto dell'intero catalogo sul codice precedente previsto da design/conversation-tests (stimato 14-18 USD); l'intero catalogo sulla nuova revisione è eseguito da SPIKE-005, dopo il merge, come riferimento."
+  ],
+  "outcome": "Data e ora Europe/Rome inviate in un messaggio di sistema finale, nella sola copia in uscita; messaggio di sistema e cronologia restano un inizio identico tra richieste (test in test:author, fallito col codice precedente). Superati test:hermes, test:author, test:compaction, test:usage e gate. Prove reali gpt-6.2-sol medium su 26 scenari con date: 20 OK e 6 errori, ripetuti una volta: 3 OK e 3 ancora falliti nel solo controllo lessicale, non risolti; 95% dei token in ingresso dalla cache, 1,05 USD riportati. Dettagli in docs/operations/TEC-062-prove.md.",
+  "changelog": "Changed: conversazioni meno costose, perché la cronologia già inviata al modello viene riusata dalla cache",
+  "closed_at": "2026-12-07"
+}
