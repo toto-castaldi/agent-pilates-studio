@@ -1,0 +1,33 @@
+{
+  "id": "BUG-007",
+  "title": "Controlli delle prove conversazionali che scartano risposte corrette",
+  "version": "v0.6.0",
+  "epic": "EPIC-004",
+  "module": "MOD-001",
+  "type": "Bug",
+  "priority": "P2",
+  "status": "Todo",
+  "dependencies": [
+    "TEC-063"
+  ],
+  "requirements": [
+    "REQ-NFR-006",
+    "REQ-STUDIO-003"
+  ],
+  "design_references": [
+    "design/conversation-tests"
+  ],
+  "description": "TEC-063 ha trovato tre controlli dell'harness conversazionale che danno esito negativo a risposte o dati corretti. Riguardano solo le prove: il comportamento dell'agente non cambia.",
+  "found_in": "f73f336 (v0.6.0 in sviluppo), prove di TEC-063",
+  "steps_to_reproduce": "1) Eseguire gli scenari disattivazione-esplicita-storico e aggiornamento-implicito: al turno 3 l'agente riporta come autore il nome censito. 2) Valutare con responseMatches un testo con l'apostrofo tipografico (’) dove l'aspettativa usa quello semplice ('). 3) Valutare un testo, della risposta o di una regola, con un'ora intera seguita dal punto finale, per esempio «alle 10.», con orario atteso 10:00.",
+  "expected": "1) Il controllo richiede il nome censito dell'autore (REQ-STUDIO-003). 2) I due apostrofi sono equivalenti. 3) L'ora intera seguita dal punto di fine frase è riconosciuta.",
+  "actual": "1) Il controllo richiede «Sintetico», dal nome del profilo WhatsApp: una risposta corretta fallisce sempre. 2) Il confronto fallisce. 3) L'orario non è riconosciuto; nel testo di una regola diventa un errore di database con dati corretti.",
+  "acceptance_criteria": [
+    "Nei due scenari il turno 3 richiede il nome censito dell'autore e rifiuta quello del profilo WhatsApp; un controllo dell'intero catalogo esclude altre aspettative che richiedono il nome del profilo come autore.",
+    "Il confronto lessicale equipara apostrofo tipografico e semplice, nelle aspettative e nei testi, anche per le parole vietate.",
+    "Un'ora intera seguita dal punto di fine frase è riconosciuta; restano rifiutati orari diversi come 10.30 o 10:15 quando si attende 10:00.",
+    "Test di regressione in memoria coprono i tre difetti, falliscono con il codice precedente e verificano che i casi errati restino rifiutati.",
+    "I due scenari sono eseguiti almeno due volte con openai/gpt-6.1-terra medium, con dati sintetici ed entro un budget concordato con l'utente prima delle esecuzioni; nessun fallimento dipende dai tre controlli e gli altri esiti sono riportati.",
+    "Nessuna modifica a SOUL.md, skill, modello predefinito o produzione; le prove di TEC-063 non sono riscritte."
+  ]
+}
