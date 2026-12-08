@@ -6,9 +6,11 @@
   "module": "MOD-001",
   "type": "Spike",
   "priority": "P1",
-  "status": "Blocked",
+  "status": "In Progress",
   "branch": "spike/SPIKE-005-modello-thinking-economici",
-  "dependencies": [],
+  "dependencies": [
+    "TEC-062"
+  ],
   "requirements": [
     "REQ-AGENT-002",
     "REQ-NFR-006",
@@ -31,6 +33,5 @@
     "Le prove reali usano solo dati sintetici e credenziali fornite dall'utente, entro un budget di spesa concordato con l'utente prima delle esecuzioni; rapporto e log non contengono segreti, numeri o dati personali.",
     "Lo spike non modifica la configurazione di produzione, il predefinito di REQ-AGENT-002 né le istruzioni dell'agente; le raccomandazioni indicano gli item successivi per l'adozione.",
     "L'harness conversazionale permette di scegliere il livello di thinking e raccoglie i costi riportati da OpenRouter, con un tetto di spesa opzionale e senza testi o segreti nei risultati; le estensioni restano nel repository con test e documentazione."
-  ],
-  "blocked_by": "Budget ridotto dall'utente a 20 USD complessivi il 2026-12-07: spesi circa 6,5 USD riportati; due esecuzioni complete del riferimento gpt-6.2-sol medium costano circa 28-36 USD in tutto. I criteri non stanno nel budget: serve la decisione dell'utente su budget, criteri o correzione preventiva della cache del prompt."
+  ]
 }
