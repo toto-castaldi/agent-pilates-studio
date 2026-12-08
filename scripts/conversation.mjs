@@ -11,6 +11,7 @@ import { proxyHeaders } from '../dist/src/conversation-proxy.js';
 import { runProcess } from '../dist/src/conversation-process.js';
 import { assignmentScenarioMatches, attendanceScenarioMatches, fixtureCancellationReason, fixtureRuleDeactivationReason, hasHomeChannelNotice, historyPreserved, responseMatches, scenarioLaterTime, scenarioRelativeDate, scenarioRelativeTimestamp, seededTeacherFixturesMatch, snapshotsMatch, stateMatches, teacherScenarioMatches } from '../dist/src/conversation.js';
 import { addCompletion, budgetReached, completeCost, CompletionUsageReader, emptyTotals, parseBudget, recordedSpending, sentReasoning } from '../dist/src/conversation-usage.js';
+import { continueAfterText, firstTextError, scenarioContinues, turnOutcome } from '../dist/src/conversation-turns.js';
 import { reasoningEffort } from './compaction-policy.mjs';
 import { diagnoseModelRequest, diagnoseResponse } from '../dist/src/conversation-diagnostics.js';
 
@@ -65,6 +66,7 @@ process.on('SIGTERM', () => { interrupted = true; });
 const safeEnv = Object.fromEntries(['PATH', 'HOME', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'XDG_RUNTIME_DIR', 'TMPDIR', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NO_PROXY', 'HTTPS_PROXY', 'HTTP_PROXY'].filter((key) => process.env[key]).map((key) => [key, process.env[key]]));
 let failed = false;
 const selectedId = process.env.CONVERSATION_SCENARIO;
+const continueText = continueAfterText(process.env.CONVERSATION_CONTINUE);
 const diagnostics = process.env.CONVERSATION_DIAGNOSTICS === '1';
 if (diagnostics && !['consultazione-presenze-statistiche',
   'assenza-anticipata-singola-annullamento', 'consultazione-pianificazione'].includes(selectedId)) {
@@ -129,6 +131,7 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
   const totals = emptyTotals();
   let inFlight = 0;
   let turnsRun = 0;
+  const turnOutcomes = [];
   const httpErrors = [];
   let outcome = 'infrastructure';
   let databaseOk = null;
@@ -545,9 +548,12 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
           : attendanceExpected ? !!seededSnapshot && attendanceScenarioMatches(seededSnapshot, current, attendanceExpected)
             : turn.unchanged ? !!seededSnapshot && snapshotsMatch(seededSnapshot, current) : stateMatches(current, turn.expected);
       databaseOk = historyOk && stateOk;
+      const responseOk = responseMatches(text, expectedResponse);
+      const aggregateOk = !turn.sqlAggregate || await aggregateCount() > aggregatesBefore;
+      const turnResult = turnOutcome({ response: responseOk, aggregate: aggregateOk, database: databaseOk });
+      turnOutcomes.push(turnResult);
       stage = `turno ${index + 1}: contenuto risposta`;
-      outcome = 'response';
-      if (!responseMatches(text, expectedResponse)) {
+      if (!responseOk) {
         const normalized = text.toLocaleLowerCase('it-IT');
         const flags = [
           `storico ${historyOk ? 'conservato' : 'alterato'}`, `stato database ${stateOk ? 'conforme' : 'difforme'}`,
@@ -609,11 +615,18 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
           `regole ${Number((await client.query('SELECT count(*) FROM app.training_rules')).rows[0].count)}`,
         ];
         console.error(`Diagnostica sintetica: ${flags.join(', ')}.`);
-        throw new Error('response mismatch');
+        // By default the first text error stops the scenario, whatever the state
+        // of the database; with the option only an error of the text alone does not.
+        if (!scenarioContinues(turnResult, continueText)) {
+          outcome = continueText ? turnResult : 'response';
+          if (outcome === 'database') stage = `turno ${index + 1}: stato database`;
+          if (outcome === 'aggregate') stage = `turno ${index + 1}: aggregazione SQL`;
+          throw new Error('response mismatch');
+        }
       }
       stage = `turno ${index + 1}: aggregazione SQL`;
       outcome = 'aggregate';
-      if (turn.sqlAggregate && await aggregateCount() <= aggregatesBefore) throw new Error('no aggregate query');
+      if (!aggregateOk) throw new Error('no aggregate query');
       stage = `turno ${index + 1}: stato database`;
       outcome = 'database';
       if (!historyOk || !stateOk) {
@@ -626,6 +639,12 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
       }
       previous = current;
       outcome = 'infrastructure';
+    }
+    const textError = firstTextError(turnOutcomes);
+    if (textError !== null) {
+      stage = `turno ${textError}: contenuto risposta`;
+      outcome = 'response';
+      throw new Error('response mismatch');
     }
     outcome = 'ok';
     console.log(`${scenario.id}: OK`);
@@ -673,6 +692,9 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
     totals.unreported += inFlight;
     totals.requests += inFlight;
     if (outcome !== 'ok' && (interrupted || budgetStopped)) outcome = budgetStopped ? 'budget' : creditStopped ? 'credit' : 'interrupted';
+    // A turn that started but was not evaluated keeps the reason.
+    if (turnsRun > turnOutcomes.length) turnOutcomes.push(outcome);
+    if (continueText) console.log(`${scenario.id}: turni ${turnOutcomes.join(', ') || 'nessuno'}.`);
     runTotals.scenarios++;
     if (outcome === 'ok') runTotals.ok++;
     runTotals.turns += turnsRun;
@@ -681,7 +703,7 @@ for (const scenario of catalog.scenarios.filter((entry) => !selectedId || entry.
     runTotals.unreported += totals.unreported;
     if (resultsFile) {
       const line = { run: runId, startedAt: new Date(startedAt).toISOString(), seconds: Math.round((Date.now() - startedAt) / 1000), model, effort,
-        scenario: scenario.id, outcome, stage, databaseOk, turns: scenario.turns.length, turnsRun, httpErrors, cost: completeCost(totals), usage: totals };
+        scenario: scenario.id, outcome, stage, databaseOk, turns: scenario.turns.length, turnsRun, turnOutcomes, httpErrors, cost: completeCost(totals), usage: totals };
       await appendFile(resultsFile, `${JSON.stringify(line)}\n`, { mode: 0o600 }).catch(() => {
         failed = true;
         interrupted = true;

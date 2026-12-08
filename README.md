@@ -44,6 +44,8 @@ Ogni scenario usa uno stack nuovo e parte da stato vuoto. Alcuni scenari prepara
 
 Per una diagnosi mirata già autorizzata, `CONVERSATION_DIAGNOSTICS=1 CONVERSATION_SCENARIO=consultazione-presenze-statistiche npm run test:conversation` aggiunge categorie di operazioni e indicatori di risposta, non query, parametri o testi grezzi. L'opzione è spenta per default ed è ammessa solo per i tre casi `consultazione-presenze-statistiche`, `assenza-anticipata-singola-annullamento` e `consultazione-pianificazione`. Gli indicatori lessicali non sono una valutazione semantica completa; l'opzione non autorizza nuove chiamate esterne né tentativi ripetuti fino al verde.
 
+`CONVERSATION_CONTINUE=1`, spenta per default, prosegue lo scenario dopo un errore del solo testo, per verificare il database in tutti i turni, e stampa l'esito di ogni turno (`ok`, `response`, `aggregate`, `database` o il motivo dell'interruzione), senza testi. Un errore di database o di aggregazione ferma comunque lo scenario, e uno scenario con errori resta fallito.
+
 Alla fine il comando stampa scenari superati, turni, richieste e costo **riportato da OpenRouter**, senza stime: se una richiesta non riporta il costo il totale è indicato come parziale. Per confrontare più modelli, `CONVERSATION_RESULTS=/percorso/privato/risultati.jsonl` aggiunge una riga JSON per scenario con modello, livello, esito, stato del database, token e costo, senza testi; va tenuto fuori dal repository. `CONVERSATION_BUDGET_USD` ferma la prova quando il costo riportato, compreso quello già presente nel file dei risultati, raggiunge l'importo: la richiesta in corso può superarlo di poco e i costi non riportati non sono contati, quindi conviene anche un limite di spesa sulla chiave OpenRouter.
 
 ```bash

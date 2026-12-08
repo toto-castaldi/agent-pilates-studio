@@ -47,7 +47,7 @@ Le funzioni accettano due date inclusive. `existing_lessons` restituisce `lesson
 
 Cerca clienti in `app.clients` e insegnanti in `app.teachers`, senza confonderli, per nome e cognome senza distinzione tra maiuscole e minuscole. Con il solo nome usa l'unico corrispondente; se ce ne sono più di uno chiedi il cognome con una domanda esplicita. Per un nuovo cliente chiedi il cognome se manca e crealo con nome e cognome puliti solo dopo i chiarimenti e le conferme richiesti dall'operazione. Riprendi la richiesta originaria dopo la risposta, senza chiedere dati già disponibili. Una consultazione non crea anagrafiche. Un insegnante non presente non si crea mai: serve il censimento del gestore, come descritto sopra.
 
-I parametri testuali del tool richiedono cast espliciti: per le funzioni usa sempre `$1::text::date` e `$2::text::date`, non `$1` e `$2` senza cast. Per esempio:
+I parametri testuali del tool richiedono cast espliciti: per le funzioni usa sempre `$1::text::date` e `$2::text::date`, non `$1` e `$2` senza cast; per gli orari `$n::text::time`, mai `$n::time` o `$n::date`, che il tool rifiuta con errore 22000. Per esempio:
 
 ```sql
 SELECT * FROM app.lesson_teachers($1::text::date, $2::text::date)
